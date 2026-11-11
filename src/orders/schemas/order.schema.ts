@@ -1,0 +1,185 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument } from 'mongoose';
+import { uuidv7 } from '../../common/uuid-v7';
+import { PromotionType } from '../../promotions/promotion-type.enum';
+import { OrderStatus } from '../order-status';
+
+@Schema({ _id: false })
+export class CustomerSnapshot {
+  /** Client (référence externe vers le service Auth). */
+  @Prop({ required: true })
+  id: string;
+
+  @Prop({ required: true })
+  firstName: string;
+
+  @Prop({ required: true })
+  lastName: string;
+
+  @Prop({ required: true })
+  email: string;
+
+  @Prop({ required: true })
+  phone: string;
+}
+
+@Schema({ _id: false })
+export class Address {
+  @Prop({ required: true })
+  line1: string;
+
+  @Prop({ type: String, default: null })
+  line2: string | null;
+
+  @Prop({ required: true })
+  postalCode: string;
+
+  @Prop({ required: true })
+  city: string;
+
+  /** ISO 3166-1 alpha-2 (FR, BE, LU...). */
+  @Prop({ required: true })
+  countryIsoCode: string;
+
+  /** Indications pour le livreur (digicode, étage...). */
+  @Prop({ type: String, default: null })
+  instructions: string | null;
+}
+
+@Schema({ _id: false })
+export class OrderItemChoice {
+  @Prop({ required: true })
+  optionId: string;
+
+  @Prop({ required: true })
+  optionLabel: string;
+
+  @Prop({ required: true })
+  choiceId: string;
+
+  @Prop({ required: true })
+  label: string;
+
+  @Prop({ required: true, min: 0 })
+  priceDeltaCents: number;
+}
+
+@Schema({ _id: false })
+export class OrderItem {
+  @Prop({ required: true })
+  productId: string;
+
+  @Prop({ required: true })
+  name: string;
+
+  @Prop({ required: true, min: 0 })
+  basePriceCents: number;
+
+  @Prop({ type: [SchemaFactory.createForClass(OrderItemChoice)], default: [] })
+  choices: OrderItemChoice[];
+
+  @Prop({ required: true, min: 0 })
+  unitPriceCents: number;
+
+  @Prop({ required: true, min: 1 })
+  quantity: number;
+
+  @Prop({ required: true, min: 0 })
+  lineTotalCents: number;
+}
+
+@Schema({ _id: false })
+export class OrderPromotion {
+  @Prop({ required: true })
+  promotionId: string;
+
+  @Prop({ type: String, default: null })
+  code: string | null;
+
+  @Prop({ required: true })
+  label: string;
+
+  @Prop({ type: String, required: true, enum: PromotionType })
+  type: PromotionType;
+
+  @Prop({ required: true, min: 0 })
+  discountCents: number;
+}
+
+/**
+ * Commande (collection ORDERS du dossier d'architecture). Les données du client, du
+ * restaurant, des produits et des promotions sont copiées au moment de la validation :
+ * l'historique reste figé même si le Catalogue ou le compte client changent.
+ */
+@Schema({ collection: 'orders', timestamps: true })
+export class Order {
+  @Prop({ type: String, default: () => uuidv7() })
+  _id: string;
+
+  /** Numéro lisible : GF-AAAAMMJJ-XXXXXX. */
+  @Prop({ required: true, unique: true })
+  orderNumber: string;
+
+  @Prop({ required: true, index: true })
+  customerId: string;
+
+  @Prop({ required: true, index: true })
+  restaurantId: string;
+
+  @Prop({ required: true })
+  restaurantName: string;
+
+  @Prop({ type: String, required: true, enum: OrderStatus })
+  status: OrderStatus;
+
+  /** Date de validation du panier par le client. */
+  @Prop({ type: Date, required: true })
+  submittedAt: Date;
+
+  /** ISO 4217 (EUR). */
+  @Prop({ required: true })
+  currency: string;
+
+  @Prop({ required: true, min: 0 })
+  itemsTotalCents: number;
+
+  @Prop({ required: true, min: 0 })
+  shippingTotalCents: number;
+
+  @Prop({ required: true, min: 0 })
+  taxTotalCents: number;
+
+  @Prop({ required: true, min: 0 })
+  discountTotalCents: number;
+
+  @Prop({ required: true, min: 0 })
+  grandTotalCents: number;
+
+  @Prop({
+    type: SchemaFactory.createForClass(CustomerSnapshot),
+    required: true,
+  })
+  customerSnapshot: CustomerSnapshot;
+
+  @Prop({ type: SchemaFactory.createForClass(Address), required: true })
+  billingAddress: Address;
+
+  @Prop({ type: SchemaFactory.createForClass(Address), required: true })
+  shippingAddress: Address;
+
+  @Prop({ type: [SchemaFactory.createForClass(OrderItem)], required: true })
+  items: OrderItem[];
+
+  @Prop({ type: [SchemaFactory.createForClass(OrderPromotion)], default: [] })
+  promotions: OrderPromotion[];
+
+  @Prop({ type: [String], default: [] })
+  notes: string[];
+
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type OrderDocument = HydratedDocument<Order>;
+export const OrderSchema = SchemaFactory.createForClass(Order);
+OrderSchema.index({ customerId: 1, createdAt: -1 });

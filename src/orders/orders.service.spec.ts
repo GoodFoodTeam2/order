@@ -1,0 +1,408 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { Connection, Model } from 'mongoose';
+import {
+  BACON,
+  BURGER,
+  FakeCatalogueClient,
+  FRIES,
+  RARE,
+  RESTAURANT,
+} from '../../test/utils/catalogue-fixtures';
+import {
+  createFakeConnection,
+  createInMemoryModel,
+} from '../../test/utils/in-memory-model';
+import { CartsService } from '../carts/carts.service';
+import { Cart, CartSchema } from '../carts/schemas/cart.schema';
+import { CatalogueClient } from '../catalogue/catalogue.client';
+import { PromotionType } from '../promotions/promotion-type.enum';
+import { PromotionsService } from '../promotions/promotions.service';
+import {
+  Promotion,
+  PromotionSchema,
+} from '../promotions/schemas/promotion.schema';
+import { CreateOrderDto } from './dto/create-order.dto';
+import { OrderStatus } from './order-status';
+import { OrdersService } from './orders.service';
+import {
+  ActorType,
+  OrderAuditLog,
+  OrderAuditLogSchema,
+} from './schemas/order-audit-log.schema';
+import { OrderEvent, OrderEventSchema } from './schemas/order-event.schema';
+import { Order, OrderSchema } from './schemas/order.schema';
+
+const CUSTOMER = '01a181e3-dd40-7f7a-b7c4-3a8f6a2b5b04';
+const OTHER_CUSTOMER = '01a181e3-dd41-7a24-b712-d0d74a73fa8a';
+const ADMIN = {
+  type: ActorType.ADMIN,
+  id: '01a181e3-dd42-7000-8000-000000000001',
+};
+
+const checkout: CreateOrderDto = {
+  customer: {
+    firstName: 'Camille',
+    lastName: 'Martin',
+    email: 'camille@example.com',
+    phone: '+33612345678',
+  },
+  shippingAddress: {
+    line1: '12 rue du Taur',
+    postalCode: '31000',
+    city: 'Toulouse',
+    countryIsoCode: 'fr',
+    instructions: 'Digicode 1234',
+  },
+};
+
+describe('OrdersService', () => {
+  let service: OrdersService;
+  let carts: CartsService;
+  let catalogue: FakeCatalogueClient;
+  let connection: ReturnType<typeof createFakeConnection>;
+  let promotionModel: Model<Promotion>;
+  let orders: { all: () => Record<string, unknown>[] };
+  let events: { all: () => Record<string, unknown>[] };
+  let auditLogs: { all: () => Record<string, unknown>[] };
+
+  beforeEach(() => {
+    catalogue = new FakeCatalogueClient();
+    const cartModel = createInMemoryModel<Cart>(Cart.name, CartSchema).model;
+    carts = new CartsService(
+      cartModel,
+      catalogue as unknown as CatalogueClient,
+    );
+    const promotionStore = createInMemoryModel<Promotion>(
+      Promotion.name,
+      PromotionSchema,
+    );
+    promotionModel = promotionStore.model;
+    const orderStore = createInMemoryModel<Order>(Order.name, OrderSchema);
+    const eventStore = createInMemoryModel<OrderEvent>(
+      OrderEvent.name,
+      OrderEventSchema,
+    );
+    const auditStore = createInMemoryModel<OrderAuditLog>(
+      OrderAuditLog.name,
+      OrderAuditLogSchema,
+    );
+    orders = orderStore;
+    events = eventStore;
+    auditLogs = auditStore;
+    connection = createFakeConnection();
+
+    service = new OrdersService(
+      orderStore.model,
+      eventStore.model,
+      auditStore.model,
+      connection as unknown as Connection,
+      carts,
+      catalogue as unknown as CatalogueClient,
+      new PromotionsService(promotionModel),
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  /** Panier type : 2 burgers (11,90 € + bacon 1,50 €) et 2 frites (3,50 €) = 33,80 €. */
+  async function fillCart(customerId = CUSTOMER) {
+    await carts.addItem(customerId, {
+      restaurantId: RESTAURANT.id,
+      productId: BURGER.id,
+      choiceIds: [RARE, BACON],
+      quantity: 2,
+    });
+    await carts.addItem(customerId, {
+      restaurantId: RESTAURANT.id,
+      productId: FRIES.id,
+      quantity: 2,
+    });
+  }
+
+  async function createOrder(dto: CreateOrderDto = checkout) {
+    await fillCart();
+    return service.createFromCart(CUSTOMER, dto, {
+      ipAddress: '203.0.113.7',
+      userAgent: 'jest',
+    });
+  }
+
+  describe('validation du panier', () => {
+    it('crée la commande avec le total calculé et vide le panier', async () => {
+      const order = await createOrder();
+
+      expect(order).toMatchObject({
+        status: OrderStatus.CREATED,
+        restaurantId: RESTAURANT.id,
+        restaurantName: 'Smash Capitole',
+        currency: 'EUR',
+        itemsTotalCents: 3380,
+        shippingTotalCents: 250,
+        discountTotalCents: 0,
+        taxTotalCents: 0,
+        grandTotalCents: 3630,
+        customer: { id: CUSTOMER, firstName: 'Camille', phone: '+33612345678' },
+        shippingAddress: { city: 'Toulouse', countryIsoCode: 'FR' },
+        billingAddress: { city: 'Toulouse' },
+      });
+      expect(order.orderNumber).toMatch(/^GF-\d{8}-[A-Z0-9]{6}$/);
+      expect(order.items).toEqual([
+        expect.objectContaining({
+          productId: BURGER.id,
+          unitPriceCents: 1340,
+          quantity: 2,
+          lineTotalCents: 2680,
+        }),
+        expect.objectContaining({ productId: FRIES.id, lineTotalCents: 700 }),
+      ]);
+      expect(order.createdAt).toBeInstanceOf(Date);
+
+      await expect(carts.getCart(CUSTOMER)).resolves.toMatchObject({
+        items: [],
+        itemsTotalCents: 0,
+      });
+      expect(connection.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('enregistre l’événement order.created à publier et l’audit', async () => {
+      const order = await createOrder();
+
+      expect(events.all()).toEqual([
+        expect.objectContaining({
+          orderId: order.id,
+          type: 'order.created',
+          publishedAt: null,
+          payload: expect.objectContaining({
+            orderId: order.id,
+            restaurantId: RESTAURANT.id,
+            totals: expect.objectContaining({
+              grandTotalCents: 3630,
+            }) as unknown,
+          }) as unknown,
+        }),
+      ]);
+      expect(auditLogs.all()).toEqual([
+        expect.objectContaining({
+          orderId: order.id,
+          action: 'order.created',
+          actorType: ActorType.CUSTOMER,
+          actorId: CUSTOMER,
+          ipAddress: '203.0.113.7',
+          userAgent: 'jest',
+        }),
+      ]);
+    });
+
+    it('applique les promotions automatiques et le code saisi', async () => {
+      await promotionModel.create({
+        label: 'Livraison offerte',
+        type: PromotionType.FREE_DELIVERY,
+        restaurantId: RESTAURANT.id,
+        startsAt: new Date('2026-01-01'),
+      });
+      await promotionModel.create({
+        code: 'BIENVENUE10',
+        label: '-10 %',
+        type: PromotionType.PERCENTAGE,
+        value: 10,
+        startsAt: new Date('2026-01-01'),
+      });
+
+      const order = await createOrder({
+        ...checkout,
+        promotionCode: 'bienvenue10',
+      });
+
+      expect(order.promotions).toEqual([
+        expect.objectContaining({
+          label: 'Livraison offerte',
+          discountCents: 250,
+        }),
+        expect.objectContaining({ code: 'BIENVENUE10', discountCents: 338 }),
+      ]);
+      expect(order).toMatchObject({
+        discountTotalCents: 588,
+        grandTotalCents: 3380 + 250 - 588,
+      });
+    });
+
+    it('utilise les prix actuels du Catalogue', async () => {
+      await fillCart();
+      const reference = new FakeCatalogueClient();
+      jest
+        .spyOn(catalogue, 'getProduct')
+        .mockImplementation(async (restaurantId: string, productId: string) => {
+          const product = await reference.getProduct(restaurantId, productId);
+          return product?.id === FRIES.id
+            ? { ...product, priceCents: 400 }
+            : product;
+        });
+
+      const order = await service.createFromCart(CUSTOMER, checkout);
+
+      expect(order.itemsTotalCents).toBe(2680 + 800);
+    });
+
+    it('refuse un panier vide', async () => {
+      await expect(service.createFromCart(CUSTOMER, checkout)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('refuse une commande sous le montant minimal du restaurant', async () => {
+      await carts.addItem(CUSTOMER, {
+        restaurantId: RESTAURANT.id,
+        productId: FRIES.id,
+      });
+
+      await expect(service.createFromCart(CUSTOMER, checkout)).rejects.toThrow(
+        /Montant minimal/,
+      );
+    });
+
+    it('refuse si un article n’est plus disponible, sans toucher au panier', async () => {
+      await fillCart();
+      jest
+        .spyOn(catalogue, 'getProduct')
+        .mockResolvedValueOnce({ ...BURGER, isAvailable: false });
+
+      await expect(service.createFromCart(CUSTOMER, checkout)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(orders.all()).toHaveLength(0);
+      await expect(carts.getCart(CUSTOMER)).resolves.toMatchObject({
+        itemsCount: 4,
+      });
+    });
+
+    it('refuse un code promo invalide, sans toucher au panier', async () => {
+      await fillCart();
+
+      await expect(
+        service.createFromCart(CUSTOMER, {
+          ...checkout,
+          promotionCode: 'FAUX',
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(orders.all()).toHaveLength(0);
+    });
+
+    it('refuse un panier modifié pendant la validation', async () => {
+      await fillCart();
+      const cart = await carts.findForCheckout(CUSTOMER);
+      jest
+        .spyOn(carts, 'findForCheckout')
+        .mockResolvedValue({ ...cart!, __v: cart!.__v - 1 });
+
+      await expect(service.createFromCart(CUSTOMER, checkout)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+  });
+
+  describe('consultation', () => {
+    it('renvoie la commande du client', async () => {
+      const order = await createOrder();
+
+      await expect(
+        service.findForCustomer(CUSTOMER, order.id),
+      ).resolves.toMatchObject({ id: order.id, grandTotalCents: 3630 });
+    });
+
+    it('ne montre pas la commande d’un autre client', async () => {
+      const order = await createOrder();
+
+      await expect(
+        service.findForCustomer(OTHER_CUSTOMER, order.id),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('cycle de vie', () => {
+    it('le client annule une commande non payée', async () => {
+      const order = await createOrder();
+
+      const cancelled = await service.cancelByCustomer(CUSTOMER, order.id);
+
+      expect(cancelled.status).toBe(OrderStatus.CANCELLED);
+      expect(events.all().map((event) => event.type)).toEqual([
+        'order.created',
+        'order.status_changed',
+      ]);
+      expect(events.all()[1].payload).toMatchObject({
+        orderId: order.id,
+        from: OrderStatus.CREATED,
+        to: OrderStatus.CANCELLED,
+      });
+    });
+
+    it('refuse d’annuler deux fois la même commande', async () => {
+      const order = await createOrder();
+      await service.cancelByCustomer(CUSTOMER, order.id);
+
+      await expect(
+        service.cancelByCustomer(CUSTOMER, order.id),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('le client ne peut plus annuler une commande payée', async () => {
+      const order = await createOrder();
+      await service.changeStatus(order.id, OrderStatus.PAID, {
+        type: ActorType.SYSTEM,
+        id: null,
+      });
+
+      await expect(
+        service.cancelByCustomer(CUSTOMER, order.id),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('suit le cycle complet : créée → payée → en préparation → terminée', async () => {
+      const order = await createOrder();
+      const system = { type: ActorType.SYSTEM, id: null };
+
+      await service.changeStatus(order.id, OrderStatus.PAID, system);
+      await service.changeStatus(order.id, OrderStatus.PREPARING, ADMIN);
+      const completed = await service.changeStatus(
+        order.id,
+        OrderStatus.COMPLETED,
+        ADMIN,
+      );
+
+      expect(completed.status).toBe(OrderStatus.COMPLETED);
+      expect(
+        auditLogs
+          .all()
+          .filter((log) => log.action === 'order.status_changed')
+          .map((log) => [log.before, log.after, log.actorType]),
+      ).toEqual([
+        [{ status: 'created' }, { status: 'paid' }, 'system'],
+        [{ status: 'paid' }, { status: 'preparing' }, 'admin'],
+        [{ status: 'preparing' }, { status: 'completed' }, 'admin'],
+      ]);
+    });
+
+    it('refuse la préparation d’une commande non payée', async () => {
+      const order = await createOrder();
+
+      await expect(
+        service.changeStatus(order.id, OrderStatus.PREPARING, ADMIN),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('renvoie 404 pour une commande inexistante', async () => {
+      await expect(
+        service.changeStatus(
+          '01a181f2-eeee-7000-8000-000000000000',
+          OrderStatus.CANCELLED,
+          ADMIN,
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+});

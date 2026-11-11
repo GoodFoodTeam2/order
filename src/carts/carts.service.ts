@@ -5,7 +5,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Error as MongooseError, Model } from 'mongoose';
+import { ClientSession, Error as MongooseError, Model } from 'mongoose';
 import { CatalogueClient } from '../catalogue/catalogue.client';
 import {
   lineKey,
@@ -30,6 +30,43 @@ export class CartsService {
   async getCart(customerId: string): Promise<CartResponseDto> {
     const cart = await this.carts.findOne({ customerId }).lean<Cart>().exec();
     return cart ? CartResponseDto.fromSchema(cart) : CartResponseDto.empty();
+  }
+
+  /** Panier tel qu'enregistré (avec sa version), pour la validation de la commande. */
+  findForCheckout(
+    customerId: string,
+  ): Promise<(Cart & { __v: number }) | null> {
+    return this.carts
+      .findOne({ customerId })
+      .lean<Cart & { __v: number }>()
+      .exec();
+  }
+
+  /**
+   * Vide le panier une fois la commande créée, dans la transaction de la commande.
+   * Échoue (409) si le panier a été modifié depuis sa lecture : la commande ne doit pas
+   * être créée à partir d'un panier périmé.
+   */
+  async clearAfterCheckout(
+    customerId: string,
+    version: number,
+    session: ClientSession,
+  ): Promise<void> {
+    const result = await this.carts
+      .updateOne(
+        { customerId, __v: version },
+        {
+          $set: { items: [], restaurant: null, itemsTotalCents: 0 },
+          $inc: { __v: 1 },
+        },
+      )
+      .session(session)
+      .exec();
+    if (result.matchedCount === 0) {
+      throw new ConflictException(
+        'Le panier a été modifié pendant la validation, veuillez réessayer',
+      );
+    }
   }
 
   async addItem(

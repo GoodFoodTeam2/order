@@ -52,6 +52,7 @@ embarque ses lignes, adresses et promotions pour éviter les jointures et figer 
 | Collection         | Rôle                                                    |
 | ------------------ | ------------------------------------------------------- |
 | `carts`            | Panier d'un client (un par client) : restaurant, lignes avec choix et prix, total |
+| `promotions`       | Promotions : pourcentage, montant fixe ou livraison offerte, automatiques ou par code |
 | `orders`           | Commande : statut, totaux, `customerSnapshot`, adresses, `items`, `promotions`, `notes` |
 | `order_payments`   | Paiements d'une commande : prestataire, statut, montant, devise, identifiant de transaction |
 | `order_events`     | Événements du cycle de vie d'une commande               |
@@ -80,6 +81,44 @@ Conventions :
 - **Résilience** : le Catalogue est appelé avec un délai maximal (`CATALOGUE_TIMEOUT_MS`) ; s'il est
   injoignable, l'ajout est refusé (503) sans modifier le panier, et la consultation reste possible.
 
+## Validation de la commande (SCRUM-99)
+
+- **Total calculé côté serveur**, jamais par le client : prix revérifiés dans le Catalogue au
+  moment de la validation (le prix en vigueur s'applique), frais de livraison et montant minimal
+  du restaurant, puis promotions. `grandTotalCents = itemsTotalCents + shippingTotalCents − discountTotalCents`.
+- **TVA** : les prix du Catalogue sont TTC ; `taxTotalCents` vaut 0 en attendant la définition
+  des taux (par pays et type de produit). Champ prévu par le modèle, sans effet sur le total.
+- **Promotions** : promotions automatiques éligibles cumulées avec un code saisi ; les réductions
+  sur les articles sont plafonnées au montant des articles, la livraison offerte aux frais de
+  livraison. La gestion des promotions par les franchisés reste à exposer (le Catalogue indique
+  ce point « encore à arbitrer ») ; `npm run seed` fournit des promotions de test.
+- **Historique figé** : client, adresses, restaurant, lignes et promotions sont copiés dans la commande.
+- **Atomicité** : commande, événement, audit et vidage du panier dans une **transaction MongoDB**
+  (replica set). Le vidage n'aboutit que si le panier n'a pas changé depuis sa lecture (version) :
+  sinon 409, rien n'est créé.
+
+### Cycle de vie
+
+`created → paid → preparing → completed`, annulation possible avant `completed`. Transitions
+définies dans `src/orders/order-status.ts` ; chaque changement est conditionné au statut lu
+(protection contre les mises à jour concurrentes), publié (`order.status_changed`) et audité.
+Le client ne peut annuler qu'avant paiement. Le passage à `paid` est réservé au paiement
+(SCRUM-100). En attendant le suivi des commandes par les franchisés (SCRUM-101), un
+administrateur peut faire avancer une commande via le back-office.
+
+### Événements et ENF-01
+
+- **Outbox transactionnel** : l'événement est écrit dans `order_events` (collection ORDER_EVENTS
+  du dossier d'architecture) dans la même transaction que la commande, puis publié sur RabbitMQ
+  par un relais (`OrderEventsRelay`). Une panne de RabbitMQ ne bloque ni ne fait échouer les
+  commandes : les événements sont publiés à son retour (nouvelles tentatives à délai croissant).
+- **Plusieurs instances** : chaque événement est réservé (`lockedUntil`) avant publication.
+- **Garanties** : publisher confirms et messages persistants ; livraison « au moins une fois »,
+  dédoublonnage par `id` côté consommateurs. L'ordre de publication suit `occurredAt`.
+- Exchange `topic` `goodfood.events`, clé de routage = type d'événement : chaque service consommateur
+  (Livraison, Reporting) déclare ses propres files. Format d'enveloppe **provisoire** en attendant
+  le catalogue d'événements commun (SCRUM-110).
+
 ## Exigences non fonctionnelles qui concernent la Commande
 
 | ENF    | Exigence                          | Impact pour ce service                                        |
@@ -104,4 +143,5 @@ Conventions :
 | API                 | REST versionnée (`/v1`)          | Contrats stables pour le front et Kong (ENF-08)          |
 | Documentation d'API | OpenAPI / Swagger (`/docs`)      | Générée depuis les DTO                                   |
 | Authentification    | JWT RS256 (`sub`, `role`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
+| Event Bus           | RabbitMQ, `amqp-connection-manager` + outbox | Reconnexion automatique ; aucun événement perdu (ENF-01) |
 | Appels au Catalogue | `fetch` natif + délai maximal    | Pas de dépendance supplémentaire ; erreurs traduites en 404 / 503 |

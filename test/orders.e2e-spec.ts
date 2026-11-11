@@ -1,0 +1,214 @@
+import { INestApplication } from '@nestjs/common';
+import { getConnectionToken } from '@nestjs/mongoose';
+import { Connection } from 'mongoose';
+import * as request from 'supertest';
+import { App } from 'supertest/types';
+import { UserRole } from '../src/auth/user-role.enum';
+import { CatalogueClient } from '../src/catalogue/catalogue.client';
+import { uuidv7 } from '../src/common/uuid-v7';
+import { OrderResponseDto } from '../src/orders/dto/order-response.dto';
+import { PromotionType } from '../src/promotions/promotion-type.enum';
+import { bearer, signTestToken, useTestAuthKeys } from './utils/auth-tokens';
+import {
+  BACON,
+  BURGER,
+  FakeCatalogueClient,
+  FRIES,
+  RARE,
+  RESTAURANT,
+} from './utils/catalogue-fixtures';
+import { createTestApp } from './utils/create-test-app';
+
+const CHECKOUT = {
+  customer: {
+    firstName: 'Camille',
+    lastName: 'Martin',
+    email: 'camille@example.com',
+    phone: '+33612345678',
+  },
+  shippingAddress: {
+    line1: '12 rue du Taur',
+    postalCode: '31000',
+    city: 'Toulouse',
+    countryIsoCode: 'FR',
+  },
+};
+
+describe('Commandes (e2e)', () => {
+  let app: INestApplication<App>;
+  let connection: Connection;
+  let customerId: string;
+  let auth: string;
+  const promoCode = `E2E${Date.now()}`;
+
+  beforeAll(async () => {
+    useTestAuthKeys();
+    app = await createTestApp((builder) =>
+      builder
+        .overrideProvider(CatalogueClient)
+        .useValue(new FakeCatalogueClient()),
+    );
+    connection = app.get<Connection>(getConnectionToken());
+    await connection.collection('promotions').insertOne({
+      _id: uuidv7() as never,
+      code: promoCode,
+      label: '-10 %',
+      type: PromotionType.PERCENTAGE,
+      value: 10,
+      restaurantId: RESTAURANT.id,
+      minimumItemsTotalCents: 0,
+      startsAt: new Date('2026-01-01'),
+      endsAt: null,
+      isActive: true,
+    });
+  });
+
+  beforeEach(() => {
+    customerId = uuidv7();
+    auth = bearer(signTestToken({ sub: customerId, role: UserRole.CLIENT }));
+  });
+
+  afterAll(async () => {
+    await connection.collection('promotions').deleteMany({ code: promoCode });
+    await app.close();
+  });
+
+  const http = () => request(app.getHttpServer());
+  const orderOf = (response: request.Response) =>
+    response.body as OrderResponseDto;
+
+  async function fillCart() {
+    await http()
+      .post('/v1/cart/items')
+      .set('Authorization', auth)
+      .send({
+        restaurantId: RESTAURANT.id,
+        productId: BURGER.id,
+        choiceIds: [RARE, BACON],
+        quantity: 2,
+      })
+      .expect(201);
+    await http()
+      .post('/v1/cart/items')
+      .set('Authorization', auth)
+      .send({ restaurantId: RESTAURANT.id, productId: FRIES.id, quantity: 2 })
+      .expect(201);
+  }
+
+  it('valide le panier : total calculé, promotion appliquée, panier vidé, événement enregistré', async () => {
+    await fillCart();
+
+    const order = orderOf(
+      await http()
+        .post('/v1/orders')
+        .set('Authorization', auth)
+        .send({ ...CHECKOUT, promotionCode: promoCode.toLowerCase() })
+        .expect(201),
+    );
+
+    expect(order).toMatchObject({
+      status: 'created',
+      itemsTotalCents: 3380,
+      shippingTotalCents: 250,
+      discountTotalCents: 338,
+      grandTotalCents: 3380 + 250 - 338,
+    });
+
+    await http()
+      .get('/v1/cart')
+      .set('Authorization', auth)
+      .expect(200)
+      .expect((response) =>
+        expect((response.body as { items: unknown[] }).items).toEqual([]),
+      );
+
+    const events = await connection
+      .collection('order_events')
+      .find({ orderId: order.id })
+      .toArray();
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'order.created' }),
+    ]);
+
+    await http()
+      .get(`/v1/orders/${order.id}`)
+      .set('Authorization', auth)
+      .expect(200);
+    await http()
+      .get(`/v1/orders/${order.id}`)
+      .set(
+        'Authorization',
+        bearer(signTestToken({ sub: uuidv7(), role: UserRole.CLIENT })),
+      )
+      .expect(404);
+  });
+
+  it('suit le cycle de vie : annulation par le client, transitions contrôlées', async () => {
+    await fillCart();
+    const order = orderOf(
+      await http()
+        .post('/v1/orders')
+        .set('Authorization', auth)
+        .send(CHECKOUT)
+        .expect(201),
+    );
+    const admin = bearer(
+      signTestToken({ sub: uuidv7(), role: UserRole.ADMIN }),
+    );
+
+    // Pas de préparation avant paiement
+    await http()
+      .patch(`/v1/back-office/orders/${order.id}/status`)
+      .set('Authorization', admin)
+      .send({ status: 'preparing' })
+      .expect(422);
+    // `paid` est réservé au paiement
+    await http()
+      .patch(`/v1/back-office/orders/${order.id}/status`)
+      .set('Authorization', admin)
+      .send({ status: 'paid' })
+      .expect(400);
+    // Route back-office interdite au client
+    await http()
+      .patch(`/v1/back-office/orders/${order.id}/status`)
+      .set('Authorization', auth)
+      .send({ status: 'cancelled' })
+      .expect(403);
+
+    await http()
+      .post(`/v1/orders/${order.id}/cancel`)
+      .set('Authorization', auth)
+      .expect(200)
+      .expect((response) => expect(orderOf(response).status).toBe('cancelled'));
+    await http()
+      .post(`/v1/orders/${order.id}/cancel`)
+      .set('Authorization', auth)
+      .expect(422);
+  });
+
+  it.each([
+    ['un panier vide', {}, 422],
+    [
+      'un téléphone invalide',
+      { customer: { ...CHECKOUT.customer, phone: '06' } },
+      400,
+    ],
+    [
+      'un pays invalide',
+      {
+        shippingAddress: { ...CHECKOUT.shippingAddress, countryIsoCode: 'XX' },
+      },
+      400,
+    ],
+    ['un code promo inconnu', { promotionCode: 'INCONNU' }, 422],
+  ])('refuse %s', async (label, overrides, status) => {
+    if (label !== 'un panier vide') {
+      await fillCart();
+    }
+    await http()
+      .post('/v1/orders')
+      .set('Authorization', auth)
+      .send({ ...CHECKOUT, ...overrides })
+      .expect(status);
+  });
+});

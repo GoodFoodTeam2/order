@@ -34,7 +34,13 @@ cp .env.example .env
 docker compose watch
 ```
 
-L'API répond sur <http://localhost:3001> et MongoDB sur `localhost:27018`.
+L'API répond sur <http://localhost:3001>, MongoDB sur `localhost:27018` et RabbitMQ sur
+`localhost:5672` (console : <http://localhost:15672>).
+
+```bash
+# 3. Promotions de test (facultatif)
+docker compose exec api npm run seed
+```
 
 > Les ports **3001** et **27018** évitent les conflits avec le Catalogue (3000) et avec un
 > MongoDB installé sur la machine (27017). Ils se changent avec `APP_EXPOSED_PORT` et `MONGO_EXPOSED_PORT`.
@@ -50,7 +56,7 @@ Le port se change avec `MONGO_EXPRESS_EXPOSED_PORT`.
 ### Commandes utiles
 
 ```bash
-docker compose up -d mongo         # lancer uniquement la base (si l'API tourne en local)
+docker compose up -d mongo rabbitmq   # lancer uniquement la base et RabbitMQ (si l'API tourne en local)
 docker compose logs -f api         # suivre les logs de l'API
 docker compose exec mongo mongosh order   # console MongoDB
 docker compose down                # arrêter (les données sont conservées)
@@ -116,16 +122,107 @@ Exemple d'ajout (IDs du seed du Catalogue) :
 - Réponse : le panier complet, avec `unitPriceCents` (produit + suppléments) et `lineTotalCents`
   par ligne, `itemsCount` et `itemsTotalCents` (hors frais de livraison et promotions).
 
+### Commandes
+
+Le client valide son panier : la commande est créée **au statut `created`** (en attente de
+paiement), avec le **total calculé côté serveur**.
+
+| Route | Rôle |
+| ----- | ---- |
+| `POST /v1/orders` | Valider le panier et créer la commande |
+| `GET /v1/orders/:orderId` | Détail d'une commande du client |
+| `POST /v1/orders/:orderId/cancel` | Annuler sa commande (uniquement avant paiement) |
+| `PATCH /v1/back-office/orders/:orderId/status` | **Administrateur** : `preparing`, `completed` ou `cancelled` |
+
+```json
+{
+  "customer": { "firstName": "Camille", "lastName": "Martin", "email": "camille@example.com", "phone": "+33612345678" },
+  "shippingAddress": { "line1": "12 rue du Taur", "postalCode": "31000", "city": "Toulouse", "countryIsoCode": "FR", "instructions": "Digicode 1234" },
+  "billingAddress": null,
+  "promotionCode": "BIENVENUE10",
+  "note": "Sans oignons svp"
+}
+```
+
+À la validation :
+
+1. les prix, options et disponibilités sont **revérifiés dans le Catalogue** (409 si un article
+   n'est plus disponible) ; le montant minimal du restaurant est contrôlé ;
+2. les **promotions** sont appliquées : promotions automatiques éligibles + code saisi
+   (422 si le code est inconnu ou non applicable) ;
+3. le total est calculé : `grandTotalCents = itemsTotalCents + shippingTotalCents − discountTotalCents`
+   (frais de livraison du restaurant) ;
+4. la commande, l'événement `order.created` et l'audit sont enregistrés **dans une transaction**,
+   qui vide aussi le panier.
+
+> `customer` : coordonnées copiées dans la commande, fournies par le client **en attendant**
+> qu'elles soient lues dans le service Auth.
+
+#### Cycle de vie
+
+```
+created ──► paid ──► preparing ──► completed
+   │          │          │
+   └──────────┴──────────┴──► cancelled
+```
+
+| Statut | Signification | Déclenché par |
+| ------ | ------------- | ------------- |
+| `created` | Créée, en attente de paiement | Validation du panier |
+| `paid` | Payée, transmise au restaurant | Paiement accepté |
+| `preparing` | En préparation | Restaurant / administrateur |
+| `completed` | Terminée | Restaurant / administrateur |
+| `cancelled` | Annulée | Client (avant paiement), administrateur |
+
+Toute autre transition est refusée (422) ; en particulier, une commande n'est jamais préparée
+sans paiement.
+
+#### Promotions
+
+Collection `promotions` : pourcentage (`percentage`), montant fixe (`fixed_amount`) ou livraison
+offerte (`free_delivery`), pour tout le réseau ou un restaurant, avec montant minimal et dates de
+validité. Sans `code`, une promotion s'applique automatiquement. Leur gestion par les franchisés
+n'est pas encore exposée : en développement, `npm run seed` crée des promotions de test
+(`BIENVENUE10`, `CINQEUROS`, livraison offerte dès 25 € chez Smash Capitole...).
+
+### Événements (Event Bus)
+
+Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = type :
+
+| Type | Quand | Usage |
+| ---- | ----- | ----- |
+| `order.created` | Commande validée | Reporting |
+| `order.status_changed` | Chaque changement de statut (`from`, `to`) | Livraison (création à `paid`), Reporting |
+
+```json
+{
+  "id": "01a1ca4a-…",
+  "type": "order.created",
+  "version": 1,
+  "occurredAt": "2026-11-11T10:00:00.000Z",
+  "source": "order-service",
+  "data": { "orderId": "…", "orderNumber": "GF-20261111-SUXMS6", "restaurantId": "…", "totals": { "grandTotalCents": 3292 }, "items": [], "delivery": { "address": {}, "contact": {} } }
+}
+```
+
+- Les événements sont d'abord enregistrés dans `order_events` **dans la transaction de la
+  commande** (outbox), puis publiés par un relais : aucun événement n'est perdu si RabbitMQ est
+  indisponible, il est publié à son retour.
+- Livraison **au moins une fois** : dédoublonner sur `id` (aussi dans `messageId` AMQP).
+- Format **provisoire**, à aligner sur le catalogue d'événements commun (SCRUM-110).
+
+Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goodfood`).
+
 ### Erreurs
 
 | Code | Cas |
 | ---- | --- |
 | 400 | Corps invalide ou champ inconnu, choix incompatibles avec les options du produit |
 | 401 | Jeton absent, invalide ou expiré |
-| 403 | Rôle autre que `client` |
-| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier |
-| 409 | Panier contenant des articles d'un autre restaurant ; panier modifié entre-temps par une autre requête |
-| 422 | Produit en rupture, quantité maximale (99) dépassée |
+| 403 | Rôle non autorisé ; annulation d'une commande déjà payée par le client |
+| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier, commande inexistante ou d'un autre client |
+| 409 | Panier contenant des articles d'un autre restaurant ; panier ou commande modifiés entre-temps ; articles plus disponibles à la validation |
+| 422 | Produit en rupture, quantité maximale (99) dépassée ; panier vide, montant minimal non atteint, code promo invalide ; transition de statut interdite |
 | 503 | Catalogue injoignable ou trop lent (`CATALOGUE_TIMEOUT_MS`) |
 
 ## Développement sans Docker pour l'API
@@ -153,6 +250,12 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `CATALOGUE_URL`              | http://localhost:3000 | URL du Catalogue (dans Docker : `CATALOGUE_DOCKER_URL`, par défaut `http://host.docker.internal:3000`) |
 | `CATALOGUE_TIMEOUT_MS`       | 3000        | Délai maximal d'une requête au Catalogue                   |
 | `AUTH_JWT_PUBLIC_KEY`        | (vide)      | Clé publique RS256 du service Auth (**provisoire**) ; vide = toutes les routes refusées (401) |
+| `EVENT_BUS_URL`              | (vide)      | URL AMQP de RabbitMQ (dans Docker : service `rabbitmq`) ; vide = événements conservés en attente |
+| `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange `topic` des événements                        |
+| `OUTBOX_RELAY_ENABLED`       | true        | Publier les événements en attente                          |
+| `OUTBOX_RELAY_INTERVAL_MS`   | 1000        | Intervalle de publication des événements en attente        |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | goodfood | Identifiants RabbitMQ de développement            |
+| `RABBITMQ_EXPOSED_PORT` / `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 5672 / 15672 | Ports RabbitMQ exposés sur la machine hôte |
 
 ## Scripts npm
 
@@ -167,6 +270,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test`       | Tests unitaires                                 |
 | `npm run test:e2e`   | Tests end-to-end (base Docker lancée ; depuis l'hôte : `MONGO_URI=mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true`) |
 | `npm run test:cov`   | Couverture de tests                             |
+| `npm run seed`       | Promotions de développement                     |
 | `npm run auth:dev-keys` | Générer les clés de dev pour les jetons      |
 | `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`) |
 
@@ -187,5 +291,5 @@ test/           tests end-to-end
 docs/           documentation projet (architecture, décisions)
 .github/        pipeline CI
 Dockerfile      images development / production
-docker-compose.yml  environnement de dev (API + MongoDB)
+docker-compose.yml  environnement de dev (API + MongoDB + RabbitMQ)
 ```
