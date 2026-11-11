@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createConnection, Error as MongooseError, Model } from 'mongoose';
+import { Error as MongooseError, Model } from 'mongoose';
 import {
   BACON,
   BURGER,
@@ -16,6 +16,7 @@ import {
   RARE,
   RESTAURANT,
 } from '../../test/utils/catalogue-fixtures';
+import { createInMemoryModel } from '../../test/utils/in-memory-model';
 import { CatalogueClient } from '../catalogue/catalogue.client';
 import { CartsService } from './carts.service';
 import { Cart, CartSchema } from './schemas/cart.schema';
@@ -24,59 +25,19 @@ const CUSTOMER = '01a181e3-dd40-7f7a-b7c4-3a8f6a2b5b04';
 const OTHER_CUSTOMER = '01a181e3-dd41-7a24-b712-d0d74a73fa8a';
 const UNKNOWN_ITEM = '01a181f2-eeee-7000-8000-000000000000';
 
-/**
- * Modèle Mongoose réel (schéma, valeurs par défaut, validation) branché sur un
- * stockage en mémoire : aucune base n'est nécessaire pour les tests unitaires.
- */
-function createInMemoryCartModel() {
-  const connection = createConnection();
-  const CartModel = connection.model<Cart>(Cart.name, CartSchema);
-  const store = new Map<string, object>();
-
-  jest.spyOn(CartModel.prototype, 'save').mockImplementation(async function (
-    this: InstanceType<typeof CartModel>,
-  ) {
-    await this.validate();
-    const now = new Date();
-    this.createdAt ??= now;
-    this.updatedAt = now;
-    store.set(this.customerId, this.toObject());
-    return this;
-  });
-
-  const byCustomer = (filter: { customerId: string }) =>
-    store.get(filter.customerId);
-
-  jest.spyOn(CartModel, 'findOne').mockImplementation(((filter: {
-    customerId: string;
-  }) => {
-    const raw = byCustomer(filter);
-    const result = {
-      exec: () =>
-        Promise.resolve(raw ? CartModel.hydrate(structuredClone(raw)) : null),
-      lean: () => ({
-        exec: () => Promise.resolve(raw ? structuredClone(raw) : null),
-      }),
-    };
-    return result;
-  }) as unknown as Model<Cart>['findOne']);
-
-  return { CartModel, store };
-}
-
 describe('CartsService', () => {
   let service: CartsService;
   let catalogue: FakeCatalogueClient;
   let store: Map<string, object>;
-  let CartModel: ReturnType<typeof createInMemoryCartModel>['CartModel'];
+  let CartModel: Model<Cart>;
 
   beforeEach(() => {
-    const inMemory = createInMemoryCartModel();
+    const inMemory = createInMemoryModel<Cart>(Cart.name, CartSchema);
     store = inMemory.store;
-    CartModel = inMemory.CartModel;
+    CartModel = inMemory.model;
     catalogue = new FakeCatalogueClient();
     service = new CartsService(
-      inMemory.CartModel,
+      inMemory.model,
       catalogue as unknown as CatalogueClient,
     );
   });
