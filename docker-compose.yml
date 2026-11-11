@@ -12,6 +12,8 @@ services:
       CATALOGUE_URL: ${CATALOGUE_DOCKER_URL:-http://host.docker.internal:3000}
       CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
       AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY:-}
+      EVENT_BUS_URL: amqp://${RABBITMQ_USER:-goodfood}:${RABBITMQ_PASSWORD:-goodfood}@rabbitmq:5672
+      EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'
@@ -19,6 +21,8 @@ services:
       - '${APP_EXPOSED_PORT:-3001}:${PORT:-3000}'
     depends_on:
       mongo:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     develop:
       watch:
@@ -73,5 +77,24 @@ services:
       mongo:
         condition: service_healthy
 
+  # Event Bus en développement (en attendant l'instance partagée, SCRUM-110).
+  # Console de gestion : http://localhost:15672
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-goodfood}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-goodfood}
+    ports:
+      - '${RABBITMQ_EXPOSED_PORT:-5672}:5672'
+      - '${RABBITMQ_MANAGEMENT_EXPOSED_PORT:-15672}:15672'
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
 volumes:
   mongo-data:
+  rabbitmq-data:
