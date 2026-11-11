@@ -1,4 +1,4 @@
-import * as Stripe from 'stripe';
+import Stripe from 'stripe';
 import { InvalidWebhookError } from './payment-provider';
 import { StripePaymentProvider } from './stripe-payment.provider';
 

@@ -251,7 +251,7 @@ export class OrdersService {
         .findOneAndUpdate(
           { _id: orderId, status: current.status },
           { $set: { status: to } },
-          { new: true, session: activeSession },
+          { returnDocument: 'after', session: activeSession },
         )
         .lean<Order>()
         .exec();

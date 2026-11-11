@@ -295,7 +295,7 @@ export class PaymentsService {
         .findOneAndUpdate(
           { _id: payment._id },
           { $set: { refundId: refund.refundId } },
-          { new: true },
+          { returnDocument: 'after' },
         )
         .lean<OrderPayment>()
         .exec();
@@ -373,7 +373,7 @@ export class PaymentsService {
       .findOneAndUpdate(
         { _id: paymentId, status: { $in: statusesLeadingTo(to) } },
         { $set: { status: to, ...fields } },
-        { new: true, session },
+        { returnDocument: 'after', session },
       )
       .lean<OrderPayment>()
       .exec();

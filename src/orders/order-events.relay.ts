@@ -108,7 +108,7 @@ export class OrderEventsRelay
           $or: [{ lockedUntil: null }, { lockedUntil: { $lte: at } }],
         },
         { $set: { lockedUntil: new Date(at.getTime() + LOCK_MS) } },
-        { sort: { occurredAt: 1 }, new: true },
+        { sort: { occurredAt: 1 }, returnDocument: 'after' },
       )
       .lean<OrderEvent>()
       .exec();

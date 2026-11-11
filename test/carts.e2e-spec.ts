@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
-import * as request from 'supertest';
+import request from 'supertest';
 import { App } from 'supertest/types';
 import { UserRole } from '../src/auth/user-role.enum';
 import { CartResponseDto } from '../src/carts/dto/cart-response.dto';

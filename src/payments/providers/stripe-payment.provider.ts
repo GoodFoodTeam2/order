@@ -1,5 +1,5 @@
 import { IncomingHttpHeaders } from 'node:http';
-import * as Stripe from 'stripe';
+import Stripe from 'stripe';
 import {
   CreateProviderPaymentInput,
   InvalidWebhookError,
