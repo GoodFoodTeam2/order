@@ -185,6 +185,62 @@ validité. Sans `code`, une promotion s'applique automatiquement. Leur gestion p
 n'est pas encore exposée : en développement, `npm run seed` crée des promotions de test
 (`BIENVENUE10`, `CINQEUROS`, livraison offerte dès 25 € chez Smash Capitole...).
 
+### Paiement en ligne
+
+Prestataire retenu : **Stripe** (PaymentIntents). **Aucune donnée de carte ne transite par
+Good Food** (ENF-05) : la carte est saisie chez Stripe, dans Stripe Elements (web) ou PaymentSheet
+(mobile).
+
+| Route | Rôle |
+| ----- | ---- |
+| `POST /v1/orders/:orderId/payments` | Créer (ou reprendre) le paiement : renvoie le `clientSecret` pour le SDK Stripe |
+| `GET /v1/orders/:orderId/payments` | Suivi des paiements de la commande |
+| `POST /v1/payments/webhook` | Webhook du prestataire (public, **signé**) |
+| `POST /v1/back-office/orders/:orderId/refund` | **Administrateur** : rembourser une commande payée (et l'annuler si non terminée) |
+
+```
+Front                     Commande                         Stripe
+  │ POST …/payments          │                                │
+  │─────────────────────────►│ PaymentIntent (montant serveur)│
+  │                          │───────────────────────────────►│
+  │◄──── clientSecret ───────│                                │
+  │ carte saisie dans Stripe Elements / PaymentSheet          │
+  │──────────────────────────────────────────────────────────►│
+  │                          │◄──── webhook signé ────────────│
+  │                          │ paiement accepted → commande paid
+```
+
+| Statut du paiement | Signification |
+| ------------------ | ------------- |
+| `pending` | En attente : le client n'a pas encore payé |
+| `accepted` | Accepté : la commande passe à `paid` |
+| `refused` | Refusé (`failureReason`) : la commande reste `created`, le client peut réessayer |
+| `refunded` | Remboursé |
+
+- La commande est validée (`paid`) **uniquement** à la réception du webhook signé de paiement
+  accepté, jamais sur la seule confirmation du navigateur.
+- Le montant est celui calculé à la validation (`grandTotalCents`) ; une commande à 0 € est
+  validée sans paiement.
+- Webhooks idempotents ; un paiement accepté sur une commande annulée entre-temps est
+  remboursé automatiquement. Une commande payée s'annule uniquement par le remboursement.
+- **Kong** doit exposer `POST /v1/payments/webhook` **sans authentification** : l'authenticité
+  est vérifiée par la signature du prestataire.
+
+#### Tester le paiement
+
+En développement, `PAYMENT_PROVIDER=fake` (par défaut dans `docker-compose.yml`) simule le
+prestataire :
+
+```bash
+# 1. POST /v1/orders/:orderId/payments → noter l'authorizationId (fake_pi_…) dans la collection order_payments
+# 2. Simuler la réponse du prestataire
+npm run payment:simulate -- --payment fake_pi_… --result accepted   # ou refused, refunded
+```
+
+Avec Stripe en mode test : renseigner `PAYMENT_PROVIDER=stripe`, `STRIPE_SECRET_KEY=sk_test_…`,
+puis lancer `stripe listen --forward-to localhost:3001/v1/payments/webhook` (Stripe CLI) et copier
+le secret `whsec_…` affiché dans `STRIPE_WEBHOOK_SECRET`. Carte de test : `4242 4242 4242 4242`.
+
 ### Événements (Event Bus)
 
 Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = type :
@@ -193,6 +249,7 @@ Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = typ
 | ---- | ----- | ----- |
 | `order.created` | Commande validée | Reporting |
 | `order.status_changed` | Chaque changement de statut (`from`, `to`) | Livraison (création à `paid`), Reporting |
+| `payment.accepted` / `payment.refused` / `payment.refunded` | Suivi des paiements | Reporting |
 
 ```json
 {
@@ -219,11 +276,12 @@ Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goo
 | ---- | --- |
 | 400 | Corps invalide ou champ inconnu, choix incompatibles avec les options du produit |
 | 401 | Jeton absent, invalide ou expiré |
+| 400 | Webhook de paiement à la signature invalide |
 | 403 | Rôle non autorisé ; annulation d'une commande déjà payée par le client |
 | 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier, commande inexistante ou d'un autre client |
-| 409 | Panier contenant des articles d'un autre restaurant ; panier ou commande modifiés entre-temps ; articles plus disponibles à la validation |
+| 409 | Panier contenant des articles d'un autre restaurant ; panier ou commande modifiés entre-temps ; articles plus disponibles à la validation ; commande déjà payée ; annulation d'une commande payée sans remboursement |
 | 422 | Produit en rupture, quantité maximale (99) dépassée ; panier vide, montant minimal non atteint, code promo invalide ; transition de statut interdite |
-| 503 | Catalogue injoignable ou trop lent (`CATALOGUE_TIMEOUT_MS`) |
+| 503 | Catalogue ou prestataire de paiement injoignable |
 
 ## Développement sans Docker pour l'API
 
@@ -254,6 +312,10 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange `topic` des événements                        |
 | `OUTBOX_RELAY_ENABLED`       | true        | Publier les événements en attente                          |
 | `OUTBOX_RELAY_INTERVAL_MS`   | 1000        | Intervalle de publication des événements en attente        |
+| `PAYMENT_PROVIDER`           | stripe (`fake` dans Docker) | `stripe` ou `fake` (développement, interdit en production) |
+| `STRIPE_SECRET_KEY`          | (vide)      | Clé secrète Stripe (`sk_test_…` / `sk_live_…`), obligatoire avec `stripe` |
+| `STRIPE_WEBHOOK_SECRET`      | (vide)      | Secret de signature des webhooks Stripe (`whsec_…`), obligatoire avec `stripe` |
+| `PAYMENT_WEBHOOK_SECRET`     | dev-webhook-secret | Secret de signature des webhooks du prestataire simulé |
 | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | goodfood | Identifiants RabbitMQ de développement            |
 | `RABBITMQ_EXPOSED_PORT` / `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 5672 / 15672 | Ports RabbitMQ exposés sur la machine hôte |
 
@@ -271,6 +333,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test:e2e`   | Tests end-to-end (base Docker lancée ; depuis l'hôte : `MONGO_URI=mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true`) |
 | `npm run test:cov`   | Couverture de tests                             |
 | `npm run seed`       | Promotions de développement                     |
+| `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
 | `npm run auth:dev-keys` | Générer les clés de dev pour les jetons      |
 | `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`) |
 

@@ -169,6 +169,31 @@ export class OrdersService {
     return OrderResponseDto.fromSchema(order);
   }
 
+  /** Commande brute (usage interne : paiement). */
+  findById(orderId: string, session?: ClientSession): Promise<Order | null> {
+    return this.orders
+      .findOne({ _id: orderId })
+      .session(session ?? null)
+      .lean<Order>()
+      .exec();
+  }
+
+  /**
+   * Une commande payée ne s'annule pas sans rembourser le client : le back-office doit
+   * passer par le remboursement, qui annule la commande.
+   */
+  async assertCancellableWithoutRefund(orderId: string): Promise<void> {
+    const order = await this.findById(orderId);
+    if (
+      order &&
+      [OrderStatus.PAID, OrderStatus.PREPARING].includes(order.status)
+    ) {
+      throw new ConflictException(
+        'Commande payée : utiliser le remboursement (POST /v1/back-office/orders/:orderId/refund), qui annule la commande',
+      );
+    }
+  }
+
   /** Le client ne peut annuler sa commande que tant qu'elle n'est pas payée. */
   async cancelByCustomer(
     customerId: string,

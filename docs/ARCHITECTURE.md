@@ -54,7 +54,7 @@ embarque ses lignes, adresses et promotions pour éviter les jointures et figer 
 | `carts`            | Panier d'un client (un par client) : restaurant, lignes avec choix et prix, total |
 | `promotions`       | Promotions : pourcentage, montant fixe ou livraison offerte, automatiques ou par code |
 | `orders`           | Commande : statut, totaux, `customerSnapshot`, adresses, `items`, `promotions`, `notes` |
-| `order_payments`   | Paiements d'une commande : prestataire, statut, montant, devise, identifiant de transaction |
+| `order_payments`   | Paiements d'une commande : prestataire, statut (`pending`, `accepted`, `refused`, `refunded`), montant, devise, `authorizationId` (identifiant chez le prestataire). Aucune donnée de carte |
 | `order_events`     | Événements du cycle de vie d'une commande               |
 | `order_audit_logs` | Traçabilité : action, acteur, état avant / après        |
 
@@ -119,6 +119,29 @@ administrateur peut faire avancer une commande via le back-office.
   (Livraison, Reporting) déclare ses propres files. Format d'enveloppe **provisoire** en attendant
   le catalogue d'événements commun (SCRUM-110).
 
+## Paiement en ligne (SCRUM-100)
+
+- **Prestataire : Stripe** (PaymentIntents), derrière l'interface `PaymentProvider`
+  (`src/payments/providers/`) : changer de prestataire (Adyen, PayPlug…) revient à écrire une
+  nouvelle implémentation. Un prestataire simulé (`fake`) sert au développement et aux tests ;
+  il est refusé en production.
+- **Aucune donnée de carte chez Good Food (ENF-05)** : le service crée le paiement, Stripe renvoie
+  un `clientSecret` (transmis au front, jamais stocké) et la carte est saisie dans Stripe Elements
+  / PaymentSheet, 3-D Secure compris. Le service ne reçoit et ne stocke que l'identifiant du
+  paiement chez Stripe, le montant, la devise et le statut (`order_payments`).
+- **Commande validée uniquement après paiement accepté** : le passage `created → paid` n'a lieu
+  qu'à la réception du webhook `payment_intent.succeeded`, dont la **signature est vérifiée** sur le
+  corps brut de la requête (`STRIPE_WEBHOOK_SECRET`). Paiement et commande sont mis à jour dans
+  une même transaction, avec les événements (`payment.accepted`, `order.status_changed`).
+- **Suivi** : `pending → accepted | refused`, `refused → accepted` (nouvel essai avec une autre carte),
+  `accepted → refunded`. Plusieurs paiements par commande (un nouvel essai crée un nouveau
+  paiement si le précédent est refusé ; un paiement en attente est repris).
+- **Robustesse** : clés d'idempotence Stripe (`payment-<id>`, `refund-<id>`) ; webhooks idempotents
+  (transition conditionnée au statut courant) ; paiement accepté sur une commande annulée
+  entre-temps → remboursement automatique ; une commande payée ne s'annule qu'en la remboursant.
+- **Remboursement** : total uniquement, déclenché par un administrateur ; confirmé immédiatement
+  ou par webhook (`charge.refunded`, `refund.updated`) selon le traitement de Stripe.
+
 ## Exigences non fonctionnelles qui concernent la Commande
 
 | ENF    | Exigence                          | Impact pour ce service                                        |
@@ -144,4 +167,5 @@ administrateur peut faire avancer une commande via le back-office.
 | Documentation d'API | OpenAPI / Swagger (`/docs`)      | Générée depuis les DTO                                   |
 | Authentification    | JWT RS256 (`sub`, `role`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
 | Event Bus           | RabbitMQ, `amqp-connection-manager` + outbox | Reconnexion automatique ; aucun événement perdu (ENF-01) |
+| Paiement            | Stripe PaymentIntents + webhooks signés | Carte saisie chez Stripe (ENF-05), 3-D Secure, SDK web et mobile |
 | Appels au Catalogue | `fetch` natif + délai maximal    | Pas de dépendance supplémentaire ; erreurs traduites en 404 / 503 |

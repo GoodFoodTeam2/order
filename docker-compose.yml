@@ -14,6 +14,10 @@ services:
       AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY:-}
       EVENT_BUS_URL: amqp://${RABBITMQ_USER:-goodfood}:${RABBITMQ_PASSWORD:-goodfood}@rabbitmq:5672
       EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-fake}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-dev-webhook-secret}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'

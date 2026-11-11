@@ -13,12 +13,17 @@ import { configureApp } from '../../src/app.setup';
 export async function createTestApp(
   override?: (builder: TestingModuleBuilder) => TestingModuleBuilder,
 ): Promise<INestApplication<App>> {
+  // Prestataire de paiement simulé : aucun appel à Stripe pendant les tests
+  process.env.PAYMENT_PROVIDER ??= 'fake';
+  process.env.PAYMENT_WEBHOOK_SECRET ??= 'e2e-webhook-secret';
   const builder = Test.createTestingModule({ imports: [AppModule] });
   const moduleFixture = await (
     override ? override(builder) : builder
   ).compile();
 
-  const app = moduleFixture.createNestApplication<INestApplication<App>>();
+  const app = moduleFixture.createNestApplication<INestApplication<App>>({
+    rawBody: true,
+  });
   configureApp(app);
   await app.init();
   return app;

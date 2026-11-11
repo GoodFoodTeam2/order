@@ -26,6 +26,7 @@ import type { RequestMeta } from '../common/request-meta.decorator';
 import { ReqMeta } from '../common/request-meta.decorator';
 import { OrderResponseDto } from './dto/order-response.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
+import { OrderStatus } from './order-status';
 import { OrdersService } from './orders.service';
 import { ActorType } from './schemas/order-audit-log.schema';
 
@@ -48,17 +49,24 @@ export class BackOfficeOrdersController {
     summary: 'Changer le statut d’une commande',
     description:
       'Statuts possibles : `preparing`, `completed`, `cancelled`, selon le cycle de vie ' +
-      '(created → paid → preparing → completed ; annulation avant la fin). `paid` est réservé au paiement.',
+      '(created → paid → preparing → completed ; annulation avant la fin). `paid` est réservé au paiement ; ' +
+      'une commande payée s’annule par le remboursement.',
   })
   @ApiNotFoundResponse({ description: 'Commande inexistante' })
   @ApiUnprocessableEntityResponse({ description: 'Transition interdite' })
-  @ApiConflictResponse({ description: 'Commande modifiée entre-temps' })
-  updateStatus(
+  @ApiConflictResponse({
+    description:
+      'Commande modifiée entre-temps, ou commande payée à annuler (passer par le remboursement)',
+  })
+  async updateStatus(
     @CurrentUser() user: AuthenticatedUser,
     @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: UpdateOrderStatusDto,
     @ReqMeta() meta: RequestMeta,
   ): Promise<OrderResponseDto> {
+    if (dto.status === OrderStatus.CANCELLED) {
+      await this.ordersService.assertCancellableWithoutRefund(orderId);
+    }
     return this.ordersService.changeStatus(
       orderId,
       dto.status,
