@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { CartsModule } from './carts/carts.module';
 import { buildMongooseOptions } from './database/database.config';
 
 @Module({
@@ -11,6 +12,7 @@ import { buildMongooseOptions } from './database/database.config';
     MongooseModule.forRootAsync({
       useFactory: () => buildMongooseOptions(),
     }),
+    CartsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

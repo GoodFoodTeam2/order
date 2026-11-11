@@ -51,6 +51,7 @@ embarque ses lignes, adresses et promotions pour éviter les jointures et figer 
 
 | Collection         | Rôle                                                    |
 | ------------------ | ------------------------------------------------------- |
+| `carts`            | Panier d'un client (un par client) : restaurant, lignes avec choix et prix, total |
 | `orders`           | Commande : statut, totaux, `customerSnapshot`, adresses, `items`, `promotions`, `notes` |
 | `order_payments`   | Paiements d'une commande : prestataire, statut, montant, devise, identifiant de transaction |
 | `order_events`     | Événements du cycle de vie d'une commande               |
@@ -61,6 +62,23 @@ Conventions :
 - Identifiants en **UUID v7**, générés par l'application (triés par date, uniques entre services).
 - Montants **en centimes** (entiers), comme dans le Catalogue.
 - Horodatages `createdAt` / `updatedAt` sur toutes les collections.
+
+## Panier (SCRUM-98)
+
+- **Un panier par client**, identifié par le claim `sub` du jeton, stocké en base : il est
+  conservé entre deux connexions et d'un appareil à l'autre (web, mobile).
+- **Un seul restaurant par panier** : ajouter un produit d'un autre restaurant est refusé (409)
+  tant que le panier n'est pas vidé.
+- **Prix lus dans le Catalogue** à chaque ajout (`GET /v1/restaurants/:id/products/:productId`) :
+  prix du produit, options, choix et disponibilité. Le client n'envoie jamais de prix.
+  Les prix seront de nouveau vérifiés à la validation de la commande.
+- **Total recalculé à chaque modification** : `lineTotalCents = unitPriceCents × quantity`,
+  `itemsTotalCents = Σ lineTotalCents` (hors frais de livraison et promotions, appliqués à la validation).
+- **Concurrence** : contrôle optimiste (`optimisticConcurrency` Mongoose). Deux modifications
+  simultanées du même panier (deux onglets, deux instances du service) ne s'écrasent pas :
+  la seconde reçoit 409 et le client réessaie.
+- **Résilience** : le Catalogue est appelé avec un délai maximal (`CATALOGUE_TIMEOUT_MS`) ; s'il est
+  injoignable, l'ajout est refusé (503) sans modifier le panier, et la consultation reste possible.
 
 ## Exigences non fonctionnelles qui concernent la Commande
 
@@ -85,3 +103,5 @@ Conventions :
 | Image de prod       | Dockerfile multi-stage           | Image légère, utilisateur non root                       |
 | API                 | REST versionnée (`/v1`)          | Contrats stables pour le front et Kong (ENF-08)          |
 | Documentation d'API | OpenAPI / Swagger (`/docs`)      | Générée depuis les DTO                                   |
+| Authentification    | JWT RS256 (`sub`, `role`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
+| Appels au Catalogue | `fetch` natif + délai maximal    | Pas de dépendance supplémentaire ; erreurs traduites en 404 / 503 |
