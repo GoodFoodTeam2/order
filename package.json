@@ -21,6 +21,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
     "seed": "ts-node src/database/seeds/seed.ts",
+    "payment:simulate": "ts-node scripts/payment-simulate.ts",
     "auth:dev-keys": "ts-node scripts/auth-dev-keys.ts",
     "auth:dev-token": "ts-node scripts/auth-dev-token.ts",
     "prepare": "husky"
@@ -39,7 +40,8 @@
     "class-validator": "^0.15.1",
     "mongoose": "^8.24.8",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "stripe": "^23.1.0"
   },
   "jest": {
     "moduleFileExtensions": [
