@@ -20,6 +20,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "seed": "ts-node src/database/seeds/seed.ts",
     "auth:dev-keys": "ts-node scripts/auth-dev-keys.ts",
     "auth:dev-token": "ts-node scripts/auth-dev-token.ts",
     "prepare": "husky"
