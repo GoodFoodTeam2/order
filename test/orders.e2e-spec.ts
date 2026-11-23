@@ -179,7 +179,12 @@ describe('Commandes (e2e)', () => {
       .post(`/v1/orders/${order.id}/cancel`)
       .set('Authorization', auth)
       .expect(200)
-      .expect((response) => expect(orderOf(response).status).toBe('cancelled'));
+      .expect((response) => {
+        const cancelled = orderOf(response);
+        expect(cancelled.status).toBe('cancelled');
+        expect(typeof cancelled.cancelledAt).toBe('string');
+        expect(cancelled.paidAt).toBeNull();
+      });
     await http()
       .post(`/v1/orders/${order.id}/cancel`)
       .set('Authorization', auth)
@@ -201,6 +206,8 @@ describe('Commandes (e2e)', () => {
       400,
     ],
     ['un code promo inconnu', { promotionCode: 'INCONNU' }, 422],
+    ['une adresse de livraison absente', { shippingAddress: undefined }, 400],
+    ['des coordonnées client absentes', { customer: undefined }, 400],
   ])('refuse %s', async (label, overrides, status) => {
     if (label !== 'un panier vide') {
       await fillCart();

@@ -144,6 +144,21 @@ describe('Paiements (e2e)', () => {
         .expect(200)
     ).body as PaymentResponseDto[];
     expect(payments.map((item) => item.status)).toEqual(['accepted']);
+
+    // Heure de paiement datée sur la commande (utile à la Livraison)
+    const paidOrder = (
+      await http()
+        .get(`/v1/orders/${order.id}`)
+        .set('Authorization', auth)
+        .expect(200)
+    ).body as OrderResponseDto;
+    expect(typeof paidOrder.paidAt).toBe('string');
+    expect(
+      Math.abs(
+        new Date(paidOrder.paidAt!).getTime() -
+          new Date(payments[0].acceptedAt!).getTime(),
+      ),
+    ).toBeLessThan(1000);
   });
 
   it('paiement refusé puis nouvel essai', async () => {
