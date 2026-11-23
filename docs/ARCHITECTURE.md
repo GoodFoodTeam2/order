@@ -106,6 +106,10 @@ Le client ne peut annuler qu'avant paiement. Le passage à `paid` est réservé 
 (SCRUM-100). En attendant le suivi des commandes par les franchisés (SCRUM-101), un
 administrateur peut faire avancer une commande via le back-office.
 
+Chaque étape est datée sur la commande : `submittedAt` (commande passée, non payée), puis
+`paidAt`, `preparingAt`, `completedAt`, `cancelledAt` (`null` tant que l'étape n'est pas atteinte).
+La date est celle du `changedAt` de l'événement `order.status_changed` correspondant.
+
 ### Événements et ENF-01
 
 - **Outbox transactionnel** : l'événement est écrit dans `order_events` (collection ORDER_EVENTS

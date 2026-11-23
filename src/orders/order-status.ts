@@ -26,6 +26,20 @@ export const ORDER_TRANSITIONS: Readonly<Record<OrderStatus, OrderStatus[]>> = {
   [OrderStatus.CANCELLED]: [],
 };
 
+/**
+ * Champ de la commande qui date l'entrée dans chaque statut (`created` est daté par
+ * `submittedAt`). Utile notamment à la Livraison (heure de paiement).
+ */
+export const STATUS_DATE_FIELDS = {
+  [OrderStatus.PAID]: 'paidAt',
+  [OrderStatus.PREPARING]: 'preparingAt',
+  [OrderStatus.COMPLETED]: 'completedAt',
+  [OrderStatus.CANCELLED]: 'cancelledAt',
+} as const satisfies Partial<Record<OrderStatus, string>>;
+
+export type StatusDateField =
+  (typeof STATUS_DATE_FIELDS)[keyof typeof STATUS_DATE_FIELDS];
+
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return ORDER_TRANSITIONS[from].includes(to);
 }

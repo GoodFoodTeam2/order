@@ -161,6 +161,13 @@ describe('OrdersService', () => {
         expect.objectContaining({ productId: FRIES.id, lineTotalCents: 700 }),
       ]);
       expect(order.createdAt).toBeInstanceOf(Date);
+      expect(order.submittedAt).toBeInstanceOf(Date);
+      expect(order).toMatchObject({
+        paidAt: null,
+        preparingAt: null,
+        completedAt: null,
+        cancelledAt: null,
+      });
 
       await expect(carts.getCart(CUSTOMER)).resolves.toMatchObject({
         items: [],
@@ -330,6 +337,8 @@ describe('OrdersService', () => {
       const cancelled = await service.cancelByCustomer(CUSTOMER, order.id);
 
       expect(cancelled.status).toBe(OrderStatus.CANCELLED);
+      expect(cancelled.cancelledAt).toBeInstanceOf(Date);
+      expect(cancelled.paidAt).toBeNull();
       expect(events.all().map((event) => event.type)).toEqual([
         'order.created',
         'order.status_changed',
@@ -366,7 +375,11 @@ describe('OrdersService', () => {
       const order = await createOrder();
       const system = { type: ActorType.SYSTEM, id: null };
 
-      await service.changeStatus(order.id, OrderStatus.PAID, system);
+      const paid = await service.changeStatus(
+        order.id,
+        OrderStatus.PAID,
+        system,
+      );
       await service.changeStatus(order.id, OrderStatus.PREPARING, ADMIN);
       const completed = await service.changeStatus(
         order.id,
@@ -375,6 +388,26 @@ describe('OrdersService', () => {
       );
 
       expect(completed.status).toBe(OrderStatus.COMPLETED);
+      // Chaque étape est datée et la date d'une étape n'est plus modifiée ensuite
+      expect(completed.paidAt).toEqual(paid.paidAt);
+      expect(completed.submittedAt.getTime()).toBeLessThanOrEqual(
+        completed.paidAt!.getTime(),
+      );
+      expect(completed.paidAt!.getTime()).toBeLessThanOrEqual(
+        completed.preparingAt!.getTime(),
+      );
+      expect(completed.preparingAt!.getTime()).toBeLessThanOrEqual(
+        completed.completedAt!.getTime(),
+      );
+      expect(completed.cancelledAt).toBeNull();
+      // La date du changement est celle de l'événement publié
+      expect(
+        events.all().filter((event) => event.type === 'order.status_changed'),
+      ).toMatchObject([
+        { payload: { changedAt: completed.paidAt!.toISOString() } },
+        { payload: { changedAt: completed.preparingAt!.toISOString() } },
+        { payload: { changedAt: completed.completedAt!.toISOString() } },
+      ]);
       expect(
         auditLogs
           .all()
