@@ -30,6 +30,8 @@ Principes qui s'appliquent à la Commande :
 
 - **Base de données dédiée** (MongoDB) : aucun autre service n'y accède directement.
 - **Exposition via Kong uniquement** : l'API n'est pas appelée directement par les clients.
+  Préfixe public `/order/`, réseau Docker partagé `goodfood` (alias `order`), santé sur
+  `GET /v1/health`, requêtes journalisées avec `X-Kong-Request-Id` : voir [API-GATEWAY.md](API-GATEWAY.md).
 - **REST** pour les échanges synchrones (panier, validation, paiement).
 - **Événements RabbitMQ** pour informer la Livraison et le Reporting du cycle de vie des commandes.
 - **Authentification déléguée** : les comptes et rôles sont gérés par le service Auth/Utilisateurs.
