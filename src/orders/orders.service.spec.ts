@@ -27,6 +27,7 @@ import {
   PromotionSchema,
 } from '../promotions/schemas/promotion.schema';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { OrderResponseDto } from './dto/order-response.dto';
 import { OrderStatus } from './order-status';
 import { OrdersService } from './orders.service';
 import {
@@ -66,7 +67,10 @@ describe('OrdersService', () => {
   let catalogue: FakeCatalogueClient;
   let connection: ReturnType<typeof createFakeConnection>;
   let promotionModel: Model<Promotion>;
-  let orders: { all: () => Record<string, unknown>[] };
+  let orders: {
+    all: () => Record<string, unknown>[];
+    store: Map<string, Record<string, unknown>>;
+  };
   let events: { all: () => Record<string, unknown>[] };
   let auditLogs: { all: () => Record<string, unknown>[] };
 
@@ -130,6 +134,14 @@ describe('OrdersService', () => {
       ipAddress: '203.0.113.7',
       userAgent: 'jest',
     });
+  }
+
+  /** Commande du client datée explicitement, pour vérifier l'ordre des listes. */
+  async function createOrderAt(createdAt: string, customerId = CUSTOMER) {
+    await fillCart(customerId);
+    const order = await service.createFromCart(customerId, checkout);
+    orders.store.get(order.id)!.createdAt = new Date(createdAt);
+    return order;
   }
 
   describe('validation du panier', () => {
@@ -327,6 +339,237 @@ describe('OrdersService', () => {
       await expect(
         service.findForCustomer(OTHER_CUSTOMER, order.id),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('historique du client', () => {
+    it('liste les commandes du client, des plus récentes aux plus anciennes', async () => {
+      const first = await createOrderAt('2026-11-01T12:00:00Z');
+      const third = await createOrderAt('2026-11-03T12:00:00Z');
+      const second = await createOrderAt('2026-11-02T12:00:00Z');
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([
+        third.id,
+        second.id,
+        first.id,
+      ]);
+      expect(page).toMatchObject({
+        page: 1,
+        limit: 20,
+        total: 3,
+        totalPages: 1,
+      });
+      expect(page.items[0]).toMatchObject({
+        customer: { id: CUSTOMER },
+        grandTotalCents: third.grandTotalCents,
+      });
+    });
+
+    it('pagine l’historique', async () => {
+      const created: OrderResponseDto[] = [];
+      for (let day = 1; day <= 5; day++) {
+        created.push(await createOrderAt(`2026-11-0${day}T12:00:00Z`));
+      }
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 2,
+        limit: 2,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([
+        created[2].id,
+        created[1].id,
+      ]);
+      expect(page).toMatchObject({
+        page: 2,
+        limit: 2,
+        total: 5,
+        totalPages: 3,
+      });
+    });
+
+    it('renvoie une page vide au-delà de la dernière page', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z');
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 3,
+        limit: 20,
+      });
+
+      expect(page).toEqual({
+        items: [],
+        page: 3,
+        limit: 20,
+        total: 1,
+        totalPages: 1,
+      });
+    });
+
+    it('filtre par statut', async () => {
+      const cancelled = await createOrderAt('2026-11-01T12:00:00Z');
+      await createOrderAt('2026-11-02T12:00:00Z');
+      await service.cancelByCustomer(CUSTOMER, cancelled.id);
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 1,
+        limit: 20,
+        status: [OrderStatus.CANCELLED],
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([cancelled.id]);
+      expect(page.total).toBe(1);
+    });
+
+    it('ne montre jamais les commandes d’un autre client', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z', OTHER_CUSTOMER);
+
+      await expect(
+        service.listForCustomer(CUSTOMER, { page: 1, limit: 20 }),
+      ).resolves.toEqual({
+        items: [],
+        page: 1,
+        limit: 20,
+        total: 0,
+        totalPages: 0,
+      });
+    });
+  });
+
+  describe('suivi par le restaurant', () => {
+    const OTHER_RESTAURANT = '01a181e3-dd40-7f7a-b7c4-00000000ffff';
+    const FRANCHISEE = {
+      type: ActorType.FRANCHISEE,
+      id: '01a181e3-dd43-7000-8000-000000000001',
+    };
+    const SYSTEM = { type: ActorType.SYSTEM, id: null };
+
+    async function createPaidOrderAt(createdAt: string) {
+      const order = await createOrderAt(createdAt);
+      return service.changeStatus(order.id, OrderStatus.PAID, SYSTEM);
+    }
+
+    it('liste les commandes du restaurant, tous clients confondus', async () => {
+      const mine = await createOrderAt('2026-11-01T12:00:00Z');
+      const other = await createOrderAt('2026-11-02T12:00:00Z', OTHER_CUSTOMER);
+
+      const page = await service.listForRestaurant(RESTAURANT.id, {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([other.id, mine.id]);
+      expect(page.total).toBe(2);
+    });
+
+    it('filtre les commandes à préparer et en préparation', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z');
+      const toPrepare = await createPaidOrderAt('2026-11-02T12:00:00Z');
+      const inProgress = await createPaidOrderAt('2026-11-03T12:00:00Z');
+      await service.updatePreparationStatus(
+        RESTAURANT.id,
+        inProgress.id,
+        OrderStatus.PREPARING,
+        FRANCHISEE,
+      );
+
+      const page = await service.listForRestaurant(RESTAURANT.id, {
+        page: 1,
+        limit: 20,
+        status: [OrderStatus.PAID, OrderStatus.PREPARING],
+      });
+
+      expect(page.items.map((order) => [order.id, order.status])).toEqual([
+        [inProgress.id, OrderStatus.PREPARING],
+        [toPrepare.id, OrderStatus.PAID],
+      ]);
+    });
+
+    it('ne montre pas les commandes d’un autre restaurant', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.listForRestaurant(OTHER_RESTAURANT, { page: 1, limit: 20 }),
+      ).resolves.toMatchObject({ items: [], total: 0 });
+      await expect(
+        service.findForRestaurant(OTHER_RESTAURANT, order.id),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('renvoie le détail d’une commande du restaurant', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.findForRestaurant(RESTAURANT.id, order.id),
+      ).resolves.toMatchObject({ id: order.id, restaurantId: RESTAURANT.id });
+    });
+
+    it('fait avancer la préparation, datée et tracée au nom du franchisé', async () => {
+      const order = await createPaidOrderAt('2026-11-01T12:00:00Z');
+
+      const preparing = await service.updatePreparationStatus(
+        RESTAURANT.id,
+        order.id,
+        OrderStatus.PREPARING,
+        FRANCHISEE,
+        { ipAddress: '203.0.113.9', userAgent: 'admin-web' },
+      );
+      const completed = await service.updatePreparationStatus(
+        RESTAURANT.id,
+        order.id,
+        OrderStatus.COMPLETED,
+        FRANCHISEE,
+      );
+
+      expect(preparing.status).toBe(OrderStatus.PREPARING);
+      expect(preparing.preparingAt).toBeInstanceOf(Date);
+      expect(completed.status).toBe(OrderStatus.COMPLETED);
+      expect(completed.completedAt).toBeInstanceOf(Date);
+      expect(
+        auditLogs
+          .all()
+          .filter((log) => log.actorType === ActorType.FRANCHISEE)
+          .map((log) => [log.after, log.actorId, log.ipAddress]),
+      ).toEqual([
+        [{ status: 'preparing' }, FRANCHISEE.id, '203.0.113.9'],
+        [{ status: 'completed' }, FRANCHISEE.id, null],
+      ]);
+      expect(
+        events.all().filter((event) => event.type === 'order.status_changed'),
+      ).toHaveLength(3);
+    });
+
+    it('refuse de préparer une commande non payée', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.updatePreparationStatus(
+          RESTAURANT.id,
+          order.id,
+          OrderStatus.PREPARING,
+          FRANCHISEE,
+        ),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('refuse de modifier la commande d’un autre restaurant, sans la toucher', async () => {
+      const order = await createPaidOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.updatePreparationStatus(
+          OTHER_RESTAURANT,
+          order.id,
+          OrderStatus.PREPARING,
+          FRANCHISEE,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.findForRestaurant(RESTAURANT.id, order.id),
+      ).resolves.toMatchObject({ status: OrderStatus.PAID, preparingAt: null });
     });
   });
 

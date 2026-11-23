@@ -14,7 +14,7 @@ function contextFor(user?: AuthenticatedUser): ExecutionContext {
 describe('RolesGuard', () => {
   const reflector = new Reflector();
   const guard = new RolesGuard(reflector);
-  const user = (role: UserRole) => ({ id: 'user-1', role });
+  const user = (role: UserRole) => ({ id: 'user-1', role, restaurantIds: [] });
 
   beforeEach(() => {
     jest

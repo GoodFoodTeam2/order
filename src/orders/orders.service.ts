@@ -20,7 +20,10 @@ import { CatalogueRestaurant } from '../catalogue/catalogue.types';
 import { RequestMeta } from '../common/request-meta.decorator';
 import { PromotionsService } from '../promotions/promotions.service';
 import { AddressDto, CreateOrderDto } from './dto/create-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { OrderPageResponseDto } from './dto/order-page-response.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
+import { UpdatePreparationStatusDto } from './dto/update-preparation-status.dto';
 import {
   OrderEventType,
   orderCreatedPayload,
@@ -173,6 +176,58 @@ export class OrdersService {
     return OrderResponseDto.fromSchema(order);
   }
 
+  /** Historique paginé des commandes du client, les plus récentes d'abord. */
+  listForCustomer(
+    customerId: string,
+    query: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    return this.listPage({ customerId }, query);
+  }
+
+  /** Commandes d'un restaurant (suivi par le franchisé), les plus récentes d'abord. */
+  listForRestaurant(
+    restaurantId: string,
+    query: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    return this.listPage({ restaurantId }, query);
+  }
+
+  /** Commande d'un restaurant ; 404 si elle n'existe pas ou appartient à un autre restaurant. */
+  async findForRestaurant(
+    restaurantId: string,
+    orderId: string,
+  ): Promise<OrderResponseDto> {
+    const order = await this.orders
+      .findOne({ _id: orderId, restaurantId })
+      .lean<Order>()
+      .exec();
+    if (!order) {
+      throw new NotFoundException(`Commande introuvable : ${orderId}`);
+    }
+    return OrderResponseDto.fromSchema(order);
+  }
+
+  /**
+   * Avancement de la préparation par le restaurant (`preparing`, puis `completed`),
+   * selon le cycle de vie : seule une commande payée est prise en charge.
+   */
+  async updatePreparationStatus(
+    restaurantId: string,
+    orderId: string,
+    status: UpdatePreparationStatusDto['status'],
+    actor: Actor,
+    meta: RequestMeta = NO_META,
+  ): Promise<OrderResponseDto> {
+    // Le restaurant d'une commande ne change jamais : le contrôle préalable suffit
+    const belongsToRestaurant = await this.orders
+      .exists({ _id: orderId, restaurantId })
+      .exec();
+    if (!belongsToRestaurant) {
+      throw new NotFoundException(`Commande introuvable : ${orderId}`);
+    }
+    return this.changeStatus(orderId, status, actor, meta);
+  }
+
   /** Commande brute (usage interne : paiement). */
   findById(orderId: string, session?: ClientSession): Promise<Order | null> {
     return this.orders
@@ -293,6 +348,31 @@ export class OrdersService {
     return session
       ? run(session)
       : this.connection.transaction((newSession) => run(newSession));
+  }
+
+  /**
+   * Page de commandes, des plus récentes aux plus anciennes. L'identifiant (UUID v7)
+   * départage les commandes créées à la même milliseconde : l'ordre reste stable d'une page à l'autre.
+   */
+  private async listPage(
+    scope: { customerId: string } | { restaurantId: string },
+    { page, limit, status }: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    const filter = {
+      ...scope,
+      ...(status?.length && { status: { $in: status } }),
+    };
+    const [orders, total] = await Promise.all([
+      this.orders
+        .find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean<Order[]>()
+        .exec(),
+      this.orders.countDocuments(filter).exec(),
+    ]);
+    return OrderPageResponseDto.of(orders, page, limit, total);
   }
 
   /** Reprend chaque ligne du panier au prix et à la disponibilité actuels du Catalogue. */

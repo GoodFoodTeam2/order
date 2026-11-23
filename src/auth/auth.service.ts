@@ -34,7 +34,7 @@ export class AuthService {
       throw new UnauthorizedException();
     }
 
-    let payload: { sub?: unknown; role?: unknown };
+    let payload: { sub?: unknown; role?: unknown; restaurantIds?: unknown };
     try {
       payload = await this.jwt.verifyAsync(token, {
         publicKey: this.publicKey,
@@ -44,15 +44,27 @@ export class AuthService {
       throw new UnauthorizedException();
     }
 
-    const { sub, role } = payload;
+    const { sub, role, restaurantIds = [] } = payload;
     if (
       typeof sub !== 'string' ||
       !isUUID(sub) ||
-      !Object.values(UserRole).includes(role as UserRole)
+      !Object.values(UserRole).includes(role as UserRole) ||
+      !isUuidList(restaurantIds)
     ) {
       throw new UnauthorizedException();
     }
 
-    return { id: sub, role: role as UserRole };
+    return {
+      id: sub,
+      role: role as UserRole,
+      restaurantIds: [...new Set(restaurantIds)],
+    };
   }
+}
+
+function isUuidList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'string' && isUUID(item))
+  );
 }

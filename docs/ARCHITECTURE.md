@@ -43,6 +43,7 @@ Epic JIRA **SCRUM-82 — Microservice Commande**. Stories traitées dans ce dép
 | SCRUM-98 | Gestion du panier                                 |
 | SCRUM-99 | Validation de la commande et calcul du total      |
 | SCRUM-100 | Paiement en ligne et suivi des paiements         |
+| SCRUM-101 | Historique et suivi des commandes (client et franchisé) |
 
 ## Modèle de données
 
@@ -103,8 +104,8 @@ Conventions :
 définies dans `src/orders/order-status.ts` ; chaque changement est conditionné au statut lu
 (protection contre les mises à jour concurrentes), publié (`order.status_changed`) et audité.
 Le client ne peut annuler qu'avant paiement. Le passage à `paid` est réservé au paiement
-(SCRUM-100). En attendant le suivi des commandes par les franchisés (SCRUM-101), un
-administrateur peut faire avancer une commande via le back-office.
+(SCRUM-100). La préparation (`preparing`, `completed`) est pilotée par le franchisé du
+restaurant (SCRUM-101) ou par un administrateur.
 
 Chaque étape est datée sur la commande : `submittedAt` (commande passée, non payée), puis
 `paidAt`, `preparingAt`, `completedAt`, `cancelledAt` (`null` tant que l'étape n'est pas atteinte).
@@ -122,6 +123,23 @@ La date est celle du `changedAt` de l'événement `order.status_changed` corresp
 - Exchange `topic` `goodfood.events`, clé de routage = type d'événement : chaque service consommateur
   (Livraison, Reporting) déclare ses propres files. Format d'enveloppe **provisoire** en attendant
   le catalogue d'événements commun (SCRUM-110).
+
+## Historique et suivi des commandes (SCRUM-101)
+
+- **Historique du client** (`GET /v1/orders`) : uniquement les commandes du `sub` du jeton,
+  paginées. Le détail reste servi par `GET /v1/orders/:orderId` (404 pour une commande d'un autre client).
+- **Suivi par le franchisé** (`/v1/back-office/restaurants/:restaurantId/orders`) : liste paginée
+  filtrable par statut, détail, et avancement de la préparation (`preparing`, `completed`), audité
+  avec l'acteur `franchisee`. Préfixe `back-office` : `/v1/restaurants` est routé vers le Catalogue par Kong.
+- **Accès limité au restaurant (ENF-06)** : le jeton porte la liste des restaurants du franchisé
+  (claim `restaurantIds`, **provisoire** en attendant SCRUM-93 côté Auth). `RestaurantAccessGuard`
+  refuse (403) un restaurant hors de cette liste ; l'administrateur accède à tous les restaurants.
+  La commande est en plus cherchée avec son `restaurantId` (404 sinon) : un franchisé ne peut pas
+  atteindre la commande d'un autre restaurant en changeant seulement l'identifiant de commande.
+- **Pagination** : tri par `createdAt` décroissant puis `_id` (UUID v7) pour un ordre stable entre
+  les pages ; index `{ customerId, createdAt, _id }` et `{ restaurantId, createdAt, _id }` (ENF-03).
+  Pagination par numéro de page (`page`, `limit` ≤ 100), suffisante pour les volumes d'un client
+  ou d'un restaurant.
 
 ## Paiement en ligne (SCRUM-100)
 
@@ -154,7 +172,7 @@ La date est celle du `changedAt` de l'événement `order.status_changed` corresp
 | ENF-03 | Temps de réponse maîtrisé         | Index MongoDB, traitements non critiques asynchrones           |
 | ENF-04 | Scalabilité horizontale           | Aucun état en mémoire, configuration par variables d'environnement |
 | ENF-05 | Sécurisation des données          | Aucune donnée de carte stockée, validation des entrées, secrets hors du code |
-| ENF-06 | Authentifications / autorisations | Un client n'accède qu'à son panier et ses commandes            |
+| ENF-06 | Authentifications / autorisations | Un client n'accède qu'à son panier et ses commandes ; un franchisé qu'aux commandes de ses restaurants |
 | ENF-07 | Maintenabilité du code            | Code lisible, documenté, testé ; lint et format en CI          |
 | ENF-11 | Supervision et traçabilité        | Logs structurés, journal d'audit des commandes                 |
 
@@ -169,7 +187,7 @@ La date est celle du `changedAt` de l'événement `order.status_changed` corresp
 | Image de prod       | Dockerfile multi-stage           | Image légère, utilisateur non root                       |
 | API                 | REST versionnée (`/v1`)          | Contrats stables pour le front et Kong (ENF-08)          |
 | Documentation d'API | OpenAPI / Swagger (`/docs`)      | Générée depuis les DTO                                   |
-| Authentification    | JWT RS256 (`sub`, `role`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
+| Authentification    | JWT RS256 (`sub`, `role`, `restaurantIds`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
 | Event Bus           | RabbitMQ, `amqp-connection-manager` + outbox | Reconnexion automatique ; aucun événement perdu (ENF-01) |
 | Paiement            | Stripe PaymentIntents + webhooks signés | Carte saisie chez Stripe (ENF-05), 3-D Secure, SDK web et mobile |
 | Appels au Catalogue | `fetch` natif + délai maximal    | Pas de dépendance supplémentaire ; erreurs traduites en 404 / 503 |

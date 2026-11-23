@@ -5,6 +5,8 @@ import { uuidv7 } from '../../common/uuid-v7';
 export enum ActorType {
   CUSTOMER = 'customer',
   ADMIN = 'admin',
+  /** Franchisé du restaurant de la commande (suivi de la préparation). */
+  FRANCHISEE = 'franchisee',
   /** Le service lui-même (paiement confirmé par le prestataire...). */
   SYSTEM = 'system',
 }

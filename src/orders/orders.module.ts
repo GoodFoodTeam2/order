@@ -9,6 +9,7 @@ import { BackOfficeOrdersController } from './back-office-orders.controller';
 import { OrderEventsRelay } from './order-events.relay';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
+import { RestaurantOrdersController } from './restaurant-orders.controller';
 import {
   OrderAuditLog,
   OrderAuditLogSchema,
@@ -29,7 +30,11 @@ import { Order, OrderSchema } from './schemas/order.schema';
     PromotionsModule,
     MessagingModule,
   ],
-  controllers: [OrdersController, BackOfficeOrdersController],
+  controllers: [
+    OrdersController,
+    BackOfficeOrdersController,
+    RestaurantOrdersController,
+  ],
   providers: [OrdersService, OrderEventsRelay],
   exports: [OrdersService],
 })

@@ -123,7 +123,8 @@ export class Order {
   @Prop({ required: true, index: true })
   customerId: string;
 
-  @Prop({ required: true, index: true })
+  /** Restaurant (référence externe vers le Catalogue), indexé avec la date ci-dessous. */
+  @Prop({ required: true })
   restaurantId: string;
 
   @Prop({ required: true })
@@ -198,4 +199,7 @@ export class Order {
 
 export type OrderDocument = HydratedDocument<Order>;
 export const OrderSchema = SchemaFactory.createForClass(Order);
-OrderSchema.index({ customerId: 1, createdAt: -1 });
+// Historique du client, trié par date puis identifiant (pagination stable)
+OrderSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
+// Suivi des commandes d'un restaurant par le franchisé, même tri
+OrderSchema.index({ restaurantId: 1, createdAt: -1, _id: -1 });
