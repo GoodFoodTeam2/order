@@ -100,6 +100,68 @@ describe('EventBusPublisher', () => {
     expect(exchange).toBe('goodfood.test');
   });
 
+  it('déclare l’exchange topic durable à chaque (re)connexion du canal', async () => {
+    createPublisher({ EVENT_BUS_URL: 'amqp://rabbitmq:5672' }).onModuleInit();
+    const [{ setup }] = connection.createChannel.mock.calls[0] as unknown as [
+      { setup: (channel: { assertExchange: jest.Mock }) => Promise<unknown> },
+    ];
+    const amqpChannel = { assertExchange: jest.fn().mockResolvedValue({}) };
+
+    await setup(amqpChannel);
+
+    expect(amqpChannel.assertExchange).toHaveBeenCalledWith(
+      'goodfood.events',
+      'topic',
+      { durable: true },
+    );
+  });
+
+  it('journalise la connexion et les coupures', () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    createPublisher({ EVENT_BUS_URL: 'amqp://rabbitmq:5672' }).onModuleInit();
+    const handlers = Object.fromEntries(
+      connection.on.mock.calls as [string, (arg?: unknown) => void][],
+    );
+
+    handlers.connect();
+    handlers.disconnect({ err: new Error('ECONNRESET') });
+    handlers.disconnect({});
+
+    expect(log).toHaveBeenCalledWith('Connecté à RabbitMQ');
+    expect(warn).toHaveBeenCalledWith('Déconnecté de RabbitMQ : ECONNRESET');
+    expect(warn).toHaveBeenCalledWith('Déconnecté de RabbitMQ : inconnu');
+    log.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('ferme le canal puis la connexion à l’arrêt du service', async () => {
+    const publisher = createPublisher({
+      EVENT_BUS_URL: 'amqp://rabbitmq:5672',
+    });
+    publisher.onModuleInit();
+
+    await publisher.onModuleDestroy();
+
+    expect(channel.close).toHaveBeenCalledTimes(1);
+    expect(connection.close).toHaveBeenCalledTimes(1);
+    expect(channel.close.mock.invocationCallOrder[0]).toBeLessThan(
+      connection.close.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('sans EVENT_BUS_URL, s’arrête sans rien fermer', async () => {
+    const publisher = createPublisher({});
+    publisher.onModuleInit();
+
+    await expect(publisher.onModuleDestroy()).resolves.toBeUndefined();
+    expect(connection.close).not.toHaveBeenCalled();
+  });
+
   it('sans EVENT_BUS_URL, ne se connecte pas et refuse de publier', async () => {
     const publisher = createPublisher({});
     publisher.onModuleInit();
