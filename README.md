@@ -73,17 +73,24 @@ Toutes les routes sont versionnées (`/v1`). Montants en **centimes**.
 ### Authentification
 
 > ⚠️ **Authentification provisoire**, identique au Catalogue. En attente de validation de la
-> méthode côté microservice Auth, les routes vérifient un **jeton JWT** (RS256, claims `sub` et
-> `role`) avec la clé publique `AUTH_JWT_PUBLIC_KEY`. **Ce fonctionnement risque de changer**.
+> méthode côté microservice Auth, les routes vérifient un **jeton JWT** (RS256, claims `sub`,
+> `role` et, pour un franchisé, `restaurantIds`) avec la clé publique `AUTH_JWT_PUBLIC_KEY`.
+> **Ce fonctionnement risque de changer**.
 
-Les routes du panier exigent l'en-tête `Authorization: Bearer <jeton>` d'un utilisateur de rôle
-`client`. Le client est identifié par le claim `sub` : il n'accède qu'à son propre panier.
+Les routes du panier et des commandes du client exigent l'en-tête `Authorization: Bearer <jeton>`
+d'un utilisateur de rôle `client`. Le client est identifié par le claim `sub` : il n'accède qu'à
+son propre panier et à ses propres commandes.
+
+Un **franchisé** (rôle `franchisee`) n'accède qu'aux commandes des restaurants listés dans le
+claim `restaurantIds` (liste d'UUID, nom **provisoire** à aligner avec le service Auth) ; un
+**administrateur** accède à tous les restaurants.
 
 ```bash
 npm run auth:dev-keys                          # une seule fois : clés dans .keys/ (ignoré par git)
 # copier la ligne AUTH_JWT_PUBLIC_KEY affichée dans .env, puis redémarrer l'API
 npm run auth:dev-token                         # jeton d'un nouveau client
 npm run auth:dev-token -- --user <uuid>        # jeton d'un client existant (retrouver son panier)
+npm run auth:dev-token -- --role franchisee --restaurant <uuid>   # franchisé (--restaurant répétable)
 ```
 
 > Pour qu'un même jeton fonctionne sur le Catalogue et la Commande, utiliser la même clé
@@ -130,6 +137,7 @@ paiement), avec le **total calculé côté serveur**.
 | Route | Rôle |
 | ----- | ---- |
 | `POST /v1/orders` | Valider le panier et créer la commande |
+| `GET /v1/orders` | Historique paginé des commandes du client (voir [Listes de commandes](#listes-de-commandes)) |
 | `GET /v1/orders/:orderId` | Détail d'une commande du client |
 | `POST /v1/orders/:orderId/cancel` | Annuler sa commande (uniquement avant paiement) |
 | `PATCH /v1/back-office/orders/:orderId/status` | **Administrateur** : `preparing`, `completed` ou `cancelled` |
@@ -170,12 +178,43 @@ created ──► paid ──► preparing ──► completed
 | ------ | ------------- | ------------- |
 | `created` | Créée, en attente de paiement | Validation du panier |
 | `paid` | Payée, transmise au restaurant | Paiement accepté |
-| `preparing` | En préparation | Restaurant / administrateur |
-| `completed` | Terminée | Restaurant / administrateur |
+| `preparing` | En préparation | Franchisé du restaurant / administrateur |
+| `completed` | Terminée | Franchisé du restaurant / administrateur |
 | `cancelled` | Annulée | Client (avant paiement), administrateur |
 
 Toute autre transition est refusée (422) ; en particulier, une commande n'est jamais préparée
 sans paiement.
+
+#### Suivi des commandes d'un restaurant (franchisé)
+
+Routes réservées au **franchisé du restaurant** et à l'**administrateur** (403 sinon). Une commande
+d'un autre restaurant renvoie 404.
+
+| Route | Rôle |
+| ----- | ---- |
+| `GET /v1/back-office/restaurants/:restaurantId/orders` | Commandes du restaurant, paginées et filtrables par statut |
+| `GET /v1/back-office/restaurants/:restaurantId/orders/:orderId` | Détail d'une commande du restaurant |
+| `PATCH /v1/back-office/restaurants/:restaurantId/orders/:orderId/status` | Faire avancer la préparation : `preparing` (commande payée), puis `completed` |
+
+Exemple, commandes à préparer et en cours : `GET …/orders?status=paid&status=preparing`.
+Chaque changement est daté (`preparingAt`, `completedAt`), publié (`order.status_changed`) et
+audité au nom du franchisé. L'annulation d'une commande payée reste du ressort de l'administrateur
+(remboursement).
+
+#### Listes de commandes
+
+`GET /v1/orders` et `GET /v1/back-office/restaurants/:restaurantId/orders` renvoient les commandes
+des plus récentes aux plus anciennes :
+
+| Paramètre | Défaut | Rôle |
+| --------- | ------ | ---- |
+| `page` | 1 | Numéro de page, à partir de 1 |
+| `limit` | 20 | Commandes par page (100 au maximum) |
+| `status` | (tous) | Statut à garder, répétable : `?status=paid&status=preparing` |
+
+```json
+{ "items": [{ "id": "…", "orderNumber": "GF-20261123-…", "status": "paid", "…": "…" }], "page": 1, "limit": 20, "total": 42, "totalPages": 3 }
+```
 
 #### Promotions
 
@@ -277,8 +316,8 @@ Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goo
 | 400 | Corps invalide ou champ inconnu, choix incompatibles avec les options du produit |
 | 401 | Jeton absent, invalide ou expiré |
 | 400 | Webhook de paiement à la signature invalide |
-| 403 | Rôle non autorisé ; annulation d'une commande déjà payée par le client |
-| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier, commande inexistante ou d'un autre client |
+| 403 | Rôle non autorisé ; restaurant dont le franchisé n'a pas la charge ; annulation d'une commande déjà payée par le client |
+| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier, commande inexistante, d'un autre client ou d'un autre restaurant |
 | 409 | Panier contenant des articles d'un autre restaurant ; panier ou commande modifiés entre-temps ; articles plus disponibles à la validation ; commande déjà payée ; annulation d'une commande payée sans remboursement |
 | 422 | Produit en rupture, quantité maximale (99) dépassée ; panier vide, montant minimal non atteint, code promo invalide ; transition de statut interdite |
 | 503 | Catalogue ou prestataire de paiement injoignable |
@@ -335,7 +374,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run seed`       | Promotions de développement                     |
 | `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
 | `npm run auth:dev-keys` | Générer les clés de dev pour les jetons      |
-| `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`) |
+| `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` répétable) |
 
 ## Image de production
 
