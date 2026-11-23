@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -24,6 +25,8 @@ import type { AuthenticatedUser } from '../auth/user-role.enum';
 import type { RequestMeta } from '../common/request-meta.decorator';
 import { ReqMeta } from '../common/request-meta.decorator';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { OrderPageResponseDto } from './dto/order-page-response.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
 import { OrdersService } from './orders.service';
 
@@ -57,6 +60,21 @@ export class OrdersController {
     @ReqMeta() meta: RequestMeta,
   ): Promise<OrderResponseDto> {
     return this.ordersService.createFromCart(user.id, dto, meta);
+  }
+
+  @Get()
+  @ApiOperation({
+    summary: 'Historique des commandes du client',
+    description:
+      'Commandes du client connecté uniquement, des plus récentes aux plus anciennes, ' +
+      'paginées (`page`, `limit`) et filtrables par statut.',
+  })
+  @ApiBadRequestResponse({ description: 'Pagination ou statut invalide' })
+  list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    return this.ordersService.listForCustomer(user.id, query);
   }
 
   @Get(':orderId')

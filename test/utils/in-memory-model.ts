@@ -128,15 +128,17 @@ function applyUpdate(doc: Doc, update: Doc): void {
   doc.updatedAt = new Date();
 }
 
-/** Requête chaînable minimale : `.session()`, `.sort()`, `.limit()`, `.lean()`, `.exec()`. */
+/** Requête chaînable minimale : `.session()`, `.sort()`, `.skip()`, `.limit()`, `.lean()`, `.exec()`. */
 class FakeQuery<T> implements PromiseLike<T> {
   private sortSpec?: Record<string, 1 | -1>;
+  private skipCount?: number;
   private limitCount?: number;
   private asLean = false;
 
   constructor(
     private readonly run: (options: {
       sort?: Record<string, 1 | -1>;
+      skip?: number;
       limit?: number;
       lean: boolean;
     }) => T,
@@ -147,6 +149,10 @@ class FakeQuery<T> implements PromiseLike<T> {
   }
   sort(spec: Record<string, 1 | -1>): this {
     this.sortSpec = spec;
+    return this;
+  }
+  skip(count: number): this {
+    this.skipCount = count;
     return this;
   }
   limit(count: number): this {
@@ -161,6 +167,7 @@ class FakeQuery<T> implements PromiseLike<T> {
     return Promise.resolve().then(() =>
       this.run({
         sort: this.sortSpec,
+        skip: this.skipCount,
         limit: this.limitCount,
         lean: this.asLean,
       }),
@@ -190,7 +197,11 @@ export function createInMemoryModel<T>(name: string, schema: Schema) {
 
   const select = (
     filter: Filter,
-    options: { sort?: Record<string, 1 | -1>; limit?: number } = {},
+    options: {
+      sort?: Record<string, 1 | -1>;
+      skip?: number;
+      limit?: number;
+    } = {},
   ) => {
     let docs = [...store.values()].filter((doc) => matches(doc, filter));
     if (options.sort) {
@@ -203,7 +214,8 @@ export function createInMemoryModel<T>(name: string, schema: Schema) {
         return 0;
       });
     }
-    return options.limit ? docs.slice(0, options.limit) : docs;
+    const start = options.skip ?? 0;
+    return docs.slice(start, options.limit ? start + options.limit : undefined);
   };
 
   async function persist(this: {
@@ -249,8 +261,8 @@ export function createInMemoryModel<T>(name: string, schema: Schema) {
     .spyOn(model, 'find')
     .mockImplementation(
       ((filter: Filter = {}) =>
-        new FakeQuery(({ lean, sort, limit }) =>
-          select(filter, { sort, limit }).map((doc) =>
+        new FakeQuery(({ lean, sort, skip, limit }) =>
+          select(filter, { sort, skip, limit }).map((doc) =>
             lean ? clone(doc) : hydrate(doc),
           ),
         )) as never,

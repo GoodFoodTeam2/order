@@ -20,6 +20,8 @@ import { CatalogueRestaurant } from '../catalogue/catalogue.types';
 import { RequestMeta } from '../common/request-meta.decorator';
 import { PromotionsService } from '../promotions/promotions.service';
 import { AddressDto, CreateOrderDto } from './dto/create-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { OrderPageResponseDto } from './dto/order-page-response.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
 import {
   OrderEventType,
@@ -173,6 +175,14 @@ export class OrdersService {
     return OrderResponseDto.fromSchema(order);
   }
 
+  /** Historique paginé des commandes du client, les plus récentes d'abord. */
+  listForCustomer(
+    customerId: string,
+    query: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    return this.listPage({ customerId }, query);
+  }
+
   /** Commande brute (usage interne : paiement). */
   findById(orderId: string, session?: ClientSession): Promise<Order | null> {
     return this.orders
@@ -293,6 +303,31 @@ export class OrdersService {
     return session
       ? run(session)
       : this.connection.transaction((newSession) => run(newSession));
+  }
+
+  /**
+   * Page de commandes, des plus récentes aux plus anciennes. L'identifiant (UUID v7)
+   * départage les commandes créées à la même milliseconde : l'ordre reste stable d'une page à l'autre.
+   */
+  private async listPage(
+    scope: { customerId: string } | { restaurantId: string },
+    { page, limit, status }: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    const filter = {
+      ...scope,
+      ...(status?.length && { status: { $in: status } }),
+    };
+    const [orders, total] = await Promise.all([
+      this.orders
+        .find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean<Order[]>()
+        .exec(),
+      this.orders.countDocuments(filter).exec(),
+    ]);
+    return OrderPageResponseDto.of(orders, page, limit, total);
   }
 
   /** Reprend chaque ligne du panier au prix et à la disponibilité actuels du Catalogue. */

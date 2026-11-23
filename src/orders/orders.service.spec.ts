@@ -27,6 +27,7 @@ import {
   PromotionSchema,
 } from '../promotions/schemas/promotion.schema';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { OrderResponseDto } from './dto/order-response.dto';
 import { OrderStatus } from './order-status';
 import { OrdersService } from './orders.service';
 import {
@@ -66,7 +67,10 @@ describe('OrdersService', () => {
   let catalogue: FakeCatalogueClient;
   let connection: ReturnType<typeof createFakeConnection>;
   let promotionModel: Model<Promotion>;
-  let orders: { all: () => Record<string, unknown>[] };
+  let orders: {
+    all: () => Record<string, unknown>[];
+    store: Map<string, Record<string, unknown>>;
+  };
   let events: { all: () => Record<string, unknown>[] };
   let auditLogs: { all: () => Record<string, unknown>[] };
 
@@ -130,6 +134,14 @@ describe('OrdersService', () => {
       ipAddress: '203.0.113.7',
       userAgent: 'jest',
     });
+  }
+
+  /** Commande du client datée explicitement, pour vérifier l'ordre des listes. */
+  async function createOrderAt(createdAt: string, customerId = CUSTOMER) {
+    await fillCart(customerId);
+    const order = await service.createFromCart(customerId, checkout);
+    orders.store.get(order.id)!.createdAt = new Date(createdAt);
+    return order;
   }
 
   describe('validation du panier', () => {
@@ -327,6 +339,104 @@ describe('OrdersService', () => {
       await expect(
         service.findForCustomer(OTHER_CUSTOMER, order.id),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('historique du client', () => {
+    it('liste les commandes du client, des plus récentes aux plus anciennes', async () => {
+      const first = await createOrderAt('2026-11-01T12:00:00Z');
+      const third = await createOrderAt('2026-11-03T12:00:00Z');
+      const second = await createOrderAt('2026-11-02T12:00:00Z');
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([
+        third.id,
+        second.id,
+        first.id,
+      ]);
+      expect(page).toMatchObject({
+        page: 1,
+        limit: 20,
+        total: 3,
+        totalPages: 1,
+      });
+      expect(page.items[0]).toMatchObject({
+        customer: { id: CUSTOMER },
+        grandTotalCents: third.grandTotalCents,
+      });
+    });
+
+    it('pagine l’historique', async () => {
+      const created: OrderResponseDto[] = [];
+      for (let day = 1; day <= 5; day++) {
+        created.push(await createOrderAt(`2026-11-0${day}T12:00:00Z`));
+      }
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 2,
+        limit: 2,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([
+        created[2].id,
+        created[1].id,
+      ]);
+      expect(page).toMatchObject({
+        page: 2,
+        limit: 2,
+        total: 5,
+        totalPages: 3,
+      });
+    });
+
+    it('renvoie une page vide au-delà de la dernière page', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z');
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 3,
+        limit: 20,
+      });
+
+      expect(page).toEqual({
+        items: [],
+        page: 3,
+        limit: 20,
+        total: 1,
+        totalPages: 1,
+      });
+    });
+
+    it('filtre par statut', async () => {
+      const cancelled = await createOrderAt('2026-11-01T12:00:00Z');
+      await createOrderAt('2026-11-02T12:00:00Z');
+      await service.cancelByCustomer(CUSTOMER, cancelled.id);
+
+      const page = await service.listForCustomer(CUSTOMER, {
+        page: 1,
+        limit: 20,
+        status: [OrderStatus.CANCELLED],
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([cancelled.id]);
+      expect(page.total).toBe(1);
+    });
+
+    it('ne montre jamais les commandes d’un autre client', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z', OTHER_CUSTOMER);
+
+      await expect(
+        service.listForCustomer(CUSTOMER, { page: 1, limit: 20 }),
+      ).resolves.toEqual({
+        items: [],
+        page: 1,
+        limit: 20,
+        total: 0,
+        totalPages: 0,
+      });
     });
   });
 

@@ -143,6 +143,56 @@ describe('Commandes (e2e)', () => {
       .expect(404);
   });
 
+  it('affiche l’historique paginé du client, sans les commandes des autres', async () => {
+    const placeOrder = async () => {
+      await fillCart();
+      return orderOf(
+        await http()
+          .post('/v1/orders')
+          .set('Authorization', auth)
+          .send(CHECKOUT)
+          .expect(201),
+      );
+    };
+    const older = await placeOrder();
+    const newer = await placeOrder();
+
+    const firstPage = await http()
+      .get('/v1/orders?limit=1')
+      .set('Authorization', auth)
+      .expect(200);
+    expect(firstPage.body).toMatchObject({
+      items: [{ id: newer.id }],
+      page: 1,
+      limit: 1,
+      total: 2,
+      totalPages: 2,
+    });
+    await http()
+      .get('/v1/orders?limit=1&page=2&status=created')
+      .set('Authorization', auth)
+      .expect(200)
+      .expect((response) =>
+        expect(response.body).toMatchObject({ items: [{ id: older.id }] }),
+      );
+
+    // Un autre client ne voit rien de cet historique
+    await http()
+      .get('/v1/orders')
+      .set(
+        'Authorization',
+        bearer(signTestToken({ sub: uuidv7(), role: UserRole.CLIENT })),
+      )
+      .expect(200)
+      .expect((response) =>
+        expect(response.body).toMatchObject({ items: [], total: 0 }),
+      );
+    await http()
+      .get('/v1/orders?limit=500')
+      .set('Authorization', auth)
+      .expect(400);
+  });
+
   it('suit le cycle de vie : annulation par le client, transitions contrôlées', async () => {
     await fillCart();
     const order = orderOf(
