@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsDefined,
   IsEmail,
   IsISO31661Alpha2,
   IsNotEmpty,
@@ -67,10 +68,13 @@ export class CustomerContactDto {
 }
 
 export class CreateOrderDto {
+  // @ValidateNested ne rejette pas un champ absent : @IsDefined le rend obligatoire
+  @IsDefined()
   @ValidateNested()
   @Type(() => CustomerContactDto)
   customer: CustomerContactDto;
 
+  @IsDefined()
   @ValidateNested()
   @Type(() => AddressDto)
   shippingAddress: AddressDto;

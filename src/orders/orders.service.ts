@@ -28,7 +28,11 @@ import {
 } from './order-events';
 import { generateOrderNumber } from './order-number';
 import { computeOrderTotals } from './order-pricing';
-import { assertTransition, OrderStatus } from './order-status';
+import {
+  assertTransition,
+  OrderStatus,
+  STATUS_DATE_FIELDS,
+} from './order-status';
 import { ActorType, OrderAuditLog } from './schemas/order-audit-log.schema';
 import { OrderEvent } from './schemas/order-event.schema';
 import { Address, Order, OrderItem } from './schemas/order.schema';
@@ -250,7 +254,14 @@ export class OrdersService {
       const updated = await this.orders
         .findOneAndUpdate(
           { _id: orderId, status: current.status },
-          { $set: { status: to } },
+          {
+            $set: {
+              status: to,
+              ...(to !== OrderStatus.CREATED && {
+                [STATUS_DATE_FIELDS[to]]: changedAt,
+              }),
+            },
+          },
           { new: true, session: activeSession },
         )
         .lean<Order>()

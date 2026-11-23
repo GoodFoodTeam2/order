@@ -65,7 +65,13 @@ export class OrderResponseDto {
   taxTotalCents: number;
   /** Montant à payer : articles + livraison − réductions. */
   grandTotalCents: number;
+  /** Validation du panier par le client (commande passée, pas encore payée). */
   submittedAt: Date;
+  /** Paiement accepté ; `null` tant que le statut n'a pas été atteint (idem ci-dessous). */
+  paidAt: Date | null;
+  preparingAt: Date | null;
+  completedAt: Date | null;
+  cancelledAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 
@@ -124,6 +130,11 @@ export class OrderResponseDto {
       taxTotalCents: order.taxTotalCents,
       grandTotalCents: order.grandTotalCents,
       submittedAt: order.submittedAt,
+      // Commandes antérieures à l'ajout de ces champs : absents en base
+      paidAt: order.paidAt ?? null,
+      preparingAt: order.preparingAt ?? null,
+      completedAt: order.completedAt ?? null,
+      cancelledAt: order.cancelledAt ?? null,
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,
     };

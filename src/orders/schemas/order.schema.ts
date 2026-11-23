@@ -136,6 +136,22 @@ export class Order {
   @Prop({ type: Date, required: true })
   submittedAt: Date;
 
+  /** Date du paiement accepté, `null` tant que la commande n'est pas payée. */
+  @Prop({ type: Date, default: null })
+  paidAt: Date | null;
+
+  /** Date de prise en charge par le restaurant. */
+  @Prop({ type: Date, default: null })
+  preparingAt: Date | null;
+
+  /** Date de fin de la commande. */
+  @Prop({ type: Date, default: null })
+  completedAt: Date | null;
+
+  /** Date d'annulation (par le client, un administrateur ou un remboursement). */
+  @Prop({ type: Date, default: null })
+  cancelledAt: Date | null;
+
   /** ISO 4217 (EUR). */
   @Prop({ required: true })
   currency: string;
