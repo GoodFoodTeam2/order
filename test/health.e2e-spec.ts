@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { createTestApp } from './utils/create-test-app';
@@ -19,6 +19,22 @@ describe('Santé (e2e)', () => {
       .get('/v1/health')
       .expect(200)
       .expect({ status: 'up', database: 'up' });
+  });
+
+  it('journalise la requête avec l’identifiant posé par Kong', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log');
+
+    await request(app.getHttpServer())
+      .get('/v1/health')
+      .set('X-Kong-Request-Id', 'e2e-kong-request-1')
+      .expect(200);
+
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^GET \/v1\/health 200 .*request_id=e2e-kong-request-1$/,
+      ),
+    );
+    log.mockRestore();
   });
 
   it('n’expose aucune route hors /v1 (règle de Kong)', () => {

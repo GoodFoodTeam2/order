@@ -3,12 +3,16 @@ import {
   ValidationPipe,
   VersioningType,
 } from '@nestjs/common';
+import { requestLogger } from './common/request-logger.middleware';
 
 /**
  * Configuration HTTP commune à l'application et aux tests e2e,
  * pour que les tests passent par exactement les mêmes règles.
  */
 export function configureApp(app: INestApplication): void {
+  // Une ligne de log par requête, avec l'identifiant posé par Kong (X-Kong-Request-Id)
+  app.use(requestLogger());
+
   // Routes versionnées dans l'URL : /v1/restaurants...
   app.enableVersioning({ type: VersioningType.URI });
 
