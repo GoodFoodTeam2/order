@@ -1,4 +1,6 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter } from 'node:events';
 import { connect } from 'amqp-connection-manager';
 import { EventEnvelope } from './event-envelope';
 import { EventBusPublisher } from './event-bus.publisher';
@@ -21,7 +23,11 @@ function createPublisher(values: Record<string, string>) {
 }
 
 describe('EventBusPublisher', () => {
-  const channel = { publish: jest.fn(), close: jest.fn() };
+  // Le ChannelWrapper réel est un EventEmitter
+  const channel = Object.assign(new EventEmitter(), {
+    publish: jest.fn(),
+    close: jest.fn(),
+  });
   const connection = {
     on: jest.fn(),
     createChannel: jest.fn(() => channel),
@@ -30,6 +36,7 @@ describe('EventBusPublisher', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    channel.removeAllListeners();
     (connect as jest.Mock).mockReturnValue(connection);
     channel.publish.mockResolvedValue(true);
   });
@@ -57,6 +64,27 @@ describe('EventBusPublisher', () => {
       messageId: EVENT.id,
       type: 'order.created',
     });
+  });
+
+  it('journalise une erreur du canal au lieu de la laisser remonter', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const publisher = createPublisher({
+      EVENT_BUS_URL: 'amqp://rabbitmq:5672',
+    });
+    publisher.onModuleInit();
+
+    expect(() =>
+      channel.emit(
+        'error',
+        new Error('Channel ended, no reply will be forthcoming'),
+      ),
+    ).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      'Canal RabbitMQ en erreur : Channel ended, no reply will be forthcoming',
+    );
+    warn.mockRestore();
   });
 
   it('utilise l’exchange configuré', async () => {
