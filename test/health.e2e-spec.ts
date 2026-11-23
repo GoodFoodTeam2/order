@@ -37,6 +37,15 @@ describe('Santé (e2e)', () => {
     log.mockRestore();
   });
 
+  it('n’envoie aucun en-tête CORS : Kong s’en charge', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/v1/health')
+      .set('Origin', 'http://localhost:5173')
+      .expect(200);
+
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it('n’expose aucune route hors /v1 (règle de Kong)', () => {
     return request(app.getHttpServer()).get('/').expect(404);
   });
