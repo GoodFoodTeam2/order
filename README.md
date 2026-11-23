@@ -5,6 +5,7 @@ Il gère le panier, la validation des commandes et le paiement en ligne, et les 
 aux autres briques du SI via l'API Gateway (Kong).
 
 > Contexte, périmètre fonctionnel et choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> Intégration à l'API Gateway (Kong), règles d'écriture des routes : voir [docs/API-GATEWAY.md](docs/API-GATEWAY.md).
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Stack
@@ -63,10 +64,34 @@ docker compose down                # arrêter (les données sont conservées)
 docker compose down -v             # arrêter ET supprimer les données de la base
 ```
 
+### Accès par Kong (API Gateway)
+
+Les clients (fronts, mobile) appellent la Commande **par Kong**, sous le préfixe `/order/` :
+`http://localhost:8000/order/v1/...` → `http://order:3000/v1/...` (Kong retire le préfixe).
+L'accès direct sur le port 3001 ne sert qu'au développement (Swagger, tests, débogage).
+
+```bash
+docker compose up -d                       # dans ce repo : l'API rejoint le réseau goodfood (alias order)
+docker compose up -d                       # dans le repo gateway
+curl http://localhost:8000/order/v1/health # {"status":"up","database":"up"}
+```
+
+- **Réseau `goodfood`** : partagé par Kong et les microservices, créé par le premier projet
+  démarré. Un autre service appelle la Commande **directement** sur `http://order:3000/v1/...`,
+  pas par Kong (limite de débit, vérification des jetons).
+- **Santé** : `GET /v1/health`, sans authentification : 200 si le service et MongoDB répondent,
+  503 sinon.
+- **Traçabilité** : chaque requête est journalisée avec l'identifiant posé par Kong
+  (`request_id=` dans les lignes `[HTTP]`, `-` hors Kong), pour la retrouver dans le journal de Kong.
+- **CORS** : géré par Kong uniquement, jamais dans le service.
+- **Limite de débit** : Kong limite les écritures sous `/order/` à 30 par minute et par adresse IP
+  (`429` + `Retry-After`), sauf le webhook de paiement.
+- Règles de routage, en-têtes reçus, ports : [docs/API-GATEWAY.md](docs/API-GATEWAY.md).
+
 ## API
 
-Documentation interactive (Swagger) : <http://localhost:3001/docs>
-(spécification OpenAPI brute : <http://localhost:3001/docs-json>).
+Documentation interactive (Swagger) : <http://localhost:3001/docs>, ou par Kong
+<http://localhost:8000/order/docs> (spécification OpenAPI brute : <http://localhost:3001/docs-json>).
 
 Toutes les routes sont versionnées (`/v1`). Montants en **centimes**.
 
@@ -262,8 +287,10 @@ Front                     Commande                         Stripe
   validée sans paiement.
 - Webhooks idempotents ; un paiement accepté sur une commande annulée entre-temps est
   remboursé automatiquement. Une commande payée s'annule uniquement par le remboursement.
-- **Kong** doit exposer `POST /v1/payments/webhook` **sans authentification** : l'authenticité
-  est vérifiée par la signature du prestataire.
+- **Kong** expose `POST /v1/payments/webhook` sur une route dédiée, **sans authentification ni
+  limite de débit** : l'authenticité est vérifiée par la signature du prestataire. URL à déclarer
+  chez Stripe : `https://<domaine de Kong>/order/v1/payments/webhook`. Changer ce chemin impose
+  de prévenir l'équipe gateway.
 
 #### Tester le paiement
 
@@ -277,7 +304,8 @@ npm run payment:simulate -- --payment fake_pi_… --result accepted   # ou refus
 ```
 
 Avec Stripe en mode test : renseigner `PAYMENT_PROVIDER=stripe`, `STRIPE_SECRET_KEY=sk_test_…`,
-puis lancer `stripe listen --forward-to localhost:3001/v1/payments/webhook` (Stripe CLI) et copier
+puis lancer `stripe listen --forward-to localhost:8000/order/v1/payments/webhook` (Stripe CLI, par
+Kong ; ou directement `localhost:3001/v1/payments/webhook`) et copier
 le secret `whsec_…` affiché dans `STRIPE_WEBHOOK_SECRET`. Carte de test : `4242 4242 4242 4242`.
 
 ### Événements (Event Bus)
@@ -340,6 +368,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `NODE_ENV`                   | development | Environnement d'exécution                                  |
 | `PORT`                       | 3000        | Port d'écoute de l'API dans le conteneur                   |
 | `APP_EXPOSED_PORT`           | 3001        | Port de l'API exposé sur la machine hôte                   |
+| `TRUST_PROXY`                | (vide ; `1` dans Docker) | Proxys de confiance pour lire l'IP du client dans `X-Forwarded-For` (journal d'audit) : vide = aucun, `1` = Kong seul |
 | `MONGO_URI`                  | `mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true` | Chaîne de connexion MongoDB (dans Docker : `mongo:27017`) |
 | `MONGO_DB`                   | order       | Nom de la base                                             |
 | `MONGO_EXPOSED_PORT`         | 27018       | Port MongoDB exposé sur la machine hôte                    |

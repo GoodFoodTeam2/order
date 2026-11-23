@@ -63,6 +63,11 @@ export class EventBusPublisher implements OnModuleInit, OnModuleDestroy {
       setup: (channel: ConfirmChannel) =>
         channel.assertExchange(this.exchange, 'topic', { durable: true }),
     });
+    // Sans écouteur, un échec de mise en place du canal (coupure, arrêt du service)
+    // deviendrait une exception non gérée ; le canal est recréé à la reconnexion.
+    this.channel.on('error', (err: Error) =>
+      this.logger.warn(`Canal RabbitMQ en erreur : ${err.message}`),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
