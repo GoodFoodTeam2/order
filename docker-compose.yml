@@ -18,11 +18,20 @@ services:
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-dev-webhook-secret}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Kong est le seul proxy devant l'API : IP du client lue dans X-Forwarded-For
+      TRUST_PROXY: ${TRUST_PROXY:-1}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     ports:
       - '${APP_EXPOSED_PORT:-3001}:${PORT:-3000}'
+    networks:
+      default:
+      # Réseau partagé avec l'API Gateway (repo gateway) : Kong joint l'API sous ce nom,
+      # sur le port interne du conteneur.
+      goodfood:
+        aliases:
+          - order
     depends_on:
       mongo:
         condition: service_healthy
@@ -102,3 +111,9 @@ services:
 volumes:
   mongo-data:
   rabbitmq-data:
+
+# Réseau partagé par les microservices et Kong, déclaré sous le même nom dans chaque repo :
+# créé par le premier projet démarré, quel qu'il soit (pas de « docker network create »).
+networks:
+  goodfood:
+    name: goodfood
