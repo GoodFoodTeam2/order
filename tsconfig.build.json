@@ -6,5 +6,9 @@
     "dist",
     "scripts",
     "**/*spec.ts"
-  ]
+  ],
+  "compilerOptions": {
+    "rootDir": "./src",
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
+  }
 }

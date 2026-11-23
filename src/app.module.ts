@@ -5,6 +5,8 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { CartsModule } from './carts/carts.module';
 import { buildMongooseOptions } from './database/database.config';
+import { OrdersModule } from './orders/orders.module';
+import { PaymentsModule } from './payments/payments.module';
 
 @Module({
   imports: [
@@ -13,6 +15,8 @@ import { buildMongooseOptions } from './database/database.config';
       useFactory: () => buildMongooseOptions(),
     }),
     CartsModule,
+    OrdersModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

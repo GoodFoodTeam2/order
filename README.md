@@ -34,7 +34,13 @@ cp .env.example .env
 docker compose watch
 ```
 
-L'API répond sur <http://localhost:3001> et MongoDB sur `localhost:27018`.
+L'API répond sur <http://localhost:3001>, MongoDB sur `localhost:27018` et RabbitMQ sur
+`localhost:5672` (console : <http://localhost:15672>).
+
+```bash
+# 3. Promotions de test (facultatif)
+docker compose exec api npm run seed
+```
 
 > Les ports **3001** et **27018** évitent les conflits avec le Catalogue (3000) et avec un
 > MongoDB installé sur la machine (27017). Ils se changent avec `APP_EXPOSED_PORT` et `MONGO_EXPOSED_PORT`.
@@ -50,7 +56,7 @@ Le port se change avec `MONGO_EXPRESS_EXPOSED_PORT`.
 ### Commandes utiles
 
 ```bash
-docker compose up -d mongo         # lancer uniquement la base (si l'API tourne en local)
+docker compose up -d mongo rabbitmq   # lancer uniquement la base et RabbitMQ (si l'API tourne en local)
 docker compose logs -f api         # suivre les logs de l'API
 docker compose exec mongo mongosh order   # console MongoDB
 docker compose down                # arrêter (les données sont conservées)
@@ -67,17 +73,24 @@ Toutes les routes sont versionnées (`/v1`). Montants en **centimes**.
 ### Authentification
 
 > ⚠️ **Authentification provisoire**, identique au Catalogue. En attente de validation de la
-> méthode côté microservice Auth, les routes vérifient un **jeton JWT** (RS256, claims `sub` et
-> `role`) avec la clé publique `AUTH_JWT_PUBLIC_KEY`. **Ce fonctionnement risque de changer**.
+> méthode côté microservice Auth, les routes vérifient un **jeton JWT** (RS256, claims `sub`,
+> `role` et, pour un franchisé, `restaurantIds`) avec la clé publique `AUTH_JWT_PUBLIC_KEY`.
+> **Ce fonctionnement risque de changer**.
 
-Les routes du panier exigent l'en-tête `Authorization: Bearer <jeton>` d'un utilisateur de rôle
-`client`. Le client est identifié par le claim `sub` : il n'accède qu'à son propre panier.
+Les routes du panier et des commandes du client exigent l'en-tête `Authorization: Bearer <jeton>`
+d'un utilisateur de rôle `client`. Le client est identifié par le claim `sub` : il n'accède qu'à
+son propre panier et à ses propres commandes.
+
+Un **franchisé** (rôle `franchisee`) n'accède qu'aux commandes des restaurants listés dans le
+claim `restaurantIds` (liste d'UUID, nom **provisoire** à aligner avec le service Auth) ; un
+**administrateur** accède à tous les restaurants.
 
 ```bash
 npm run auth:dev-keys                          # une seule fois : clés dans .keys/ (ignoré par git)
 # copier la ligne AUTH_JWT_PUBLIC_KEY affichée dans .env, puis redémarrer l'API
 npm run auth:dev-token                         # jeton d'un nouveau client
 npm run auth:dev-token -- --user <uuid>        # jeton d'un client existant (retrouver son panier)
+npm run auth:dev-token -- --role franchisee --restaurant <uuid>   # franchisé (--restaurant répétable)
 ```
 
 > Pour qu'un même jeton fonctionne sur le Catalogue et la Commande, utiliser la même clé
@@ -116,17 +129,198 @@ Exemple d'ajout (IDs du seed du Catalogue) :
 - Réponse : le panier complet, avec `unitPriceCents` (produit + suppléments) et `lineTotalCents`
   par ligne, `itemsCount` et `itemsTotalCents` (hors frais de livraison et promotions).
 
+### Commandes
+
+Le client valide son panier : la commande est créée **au statut `created`** (en attente de
+paiement), avec le **total calculé côté serveur**.
+
+| Route | Rôle |
+| ----- | ---- |
+| `POST /v1/orders` | Valider le panier et créer la commande |
+| `GET /v1/orders` | Historique paginé des commandes du client (voir [Listes de commandes](#listes-de-commandes)) |
+| `GET /v1/orders/:orderId` | Détail d'une commande du client |
+| `POST /v1/orders/:orderId/cancel` | Annuler sa commande (uniquement avant paiement) |
+| `PATCH /v1/back-office/orders/:orderId/status` | **Administrateur** : `preparing`, `completed` ou `cancelled` |
+
+```json
+{
+  "customer": { "firstName": "Camille", "lastName": "Martin", "email": "camille@example.com", "phone": "+33612345678" },
+  "shippingAddress": { "line1": "12 rue du Taur", "postalCode": "31000", "city": "Toulouse", "countryIsoCode": "FR", "instructions": "Digicode 1234" },
+  "billingAddress": null,
+  "promotionCode": "BIENVENUE10",
+  "note": "Sans oignons svp"
+}
+```
+
+À la validation :
+
+1. les prix, options et disponibilités sont **revérifiés dans le Catalogue** (409 si un article
+   n'est plus disponible) ; le montant minimal du restaurant est contrôlé ;
+2. les **promotions** sont appliquées : promotions automatiques éligibles + code saisi
+   (422 si le code est inconnu ou non applicable) ;
+3. le total est calculé : `grandTotalCents = itemsTotalCents + shippingTotalCents − discountTotalCents`
+   (frais de livraison du restaurant) ;
+4. la commande, l'événement `order.created` et l'audit sont enregistrés **dans une transaction**,
+   qui vide aussi le panier.
+
+> `customer` : coordonnées copiées dans la commande, fournies par le client **en attendant**
+> qu'elles soient lues dans le service Auth.
+
+#### Cycle de vie
+
+```
+created ──► paid ──► preparing ──► completed
+   │          │          │
+   └──────────┴──────────┴──► cancelled
+```
+
+| Statut | Signification | Déclenché par |
+| ------ | ------------- | ------------- |
+| `created` | Créée, en attente de paiement | Validation du panier |
+| `paid` | Payée, transmise au restaurant | Paiement accepté |
+| `preparing` | En préparation | Franchisé du restaurant / administrateur |
+| `completed` | Terminée | Franchisé du restaurant / administrateur |
+| `cancelled` | Annulée | Client (avant paiement), administrateur |
+
+Toute autre transition est refusée (422) ; en particulier, une commande n'est jamais préparée
+sans paiement.
+
+#### Suivi des commandes d'un restaurant (franchisé)
+
+Routes réservées au **franchisé du restaurant** et à l'**administrateur** (403 sinon). Une commande
+d'un autre restaurant renvoie 404.
+
+| Route | Rôle |
+| ----- | ---- |
+| `GET /v1/back-office/restaurants/:restaurantId/orders` | Commandes du restaurant, paginées et filtrables par statut |
+| `GET /v1/back-office/restaurants/:restaurantId/orders/:orderId` | Détail d'une commande du restaurant |
+| `PATCH /v1/back-office/restaurants/:restaurantId/orders/:orderId/status` | Faire avancer la préparation : `preparing` (commande payée), puis `completed` |
+
+Exemple, commandes à préparer et en cours : `GET …/orders?status=paid&status=preparing`.
+Chaque changement est daté (`preparingAt`, `completedAt`), publié (`order.status_changed`) et
+audité au nom du franchisé. L'annulation d'une commande payée reste du ressort de l'administrateur
+(remboursement).
+
+#### Listes de commandes
+
+`GET /v1/orders` et `GET /v1/back-office/restaurants/:restaurantId/orders` renvoient les commandes
+des plus récentes aux plus anciennes :
+
+| Paramètre | Défaut | Rôle |
+| --------- | ------ | ---- |
+| `page` | 1 | Numéro de page, à partir de 1 |
+| `limit` | 20 | Commandes par page (100 au maximum) |
+| `status` | (tous) | Statut à garder, répétable : `?status=paid&status=preparing` |
+
+```json
+{ "items": [{ "id": "…", "orderNumber": "GF-20261123-…", "status": "paid", "…": "…" }], "page": 1, "limit": 20, "total": 42, "totalPages": 3 }
+```
+
+#### Promotions
+
+Collection `promotions` : pourcentage (`percentage`), montant fixe (`fixed_amount`) ou livraison
+offerte (`free_delivery`), pour tout le réseau ou un restaurant, avec montant minimal et dates de
+validité. Sans `code`, une promotion s'applique automatiquement. Leur gestion par les franchisés
+n'est pas encore exposée : en développement, `npm run seed` crée des promotions de test
+(`BIENVENUE10`, `CINQEUROS`, livraison offerte dès 25 € chez Smash Capitole...).
+
+### Paiement en ligne
+
+Prestataire retenu : **Stripe** (PaymentIntents). **Aucune donnée de carte ne transite par
+Good Food** (ENF-05) : la carte est saisie chez Stripe, dans Stripe Elements (web) ou PaymentSheet
+(mobile).
+
+| Route | Rôle |
+| ----- | ---- |
+| `POST /v1/orders/:orderId/payments` | Créer (ou reprendre) le paiement : renvoie le `clientSecret` pour le SDK Stripe |
+| `GET /v1/orders/:orderId/payments` | Suivi des paiements de la commande |
+| `POST /v1/payments/webhook` | Webhook du prestataire (public, **signé**) |
+| `POST /v1/back-office/orders/:orderId/refund` | **Administrateur** : rembourser une commande payée (et l'annuler si non terminée) |
+
+```
+Front                     Commande                         Stripe
+  │ POST …/payments          │                                │
+  │─────────────────────────►│ PaymentIntent (montant serveur)│
+  │                          │───────────────────────────────►│
+  │◄──── clientSecret ───────│                                │
+  │ carte saisie dans Stripe Elements / PaymentSheet          │
+  │──────────────────────────────────────────────────────────►│
+  │                          │◄──── webhook signé ────────────│
+  │                          │ paiement accepted → commande paid
+```
+
+| Statut du paiement | Signification |
+| ------------------ | ------------- |
+| `pending` | En attente : le client n'a pas encore payé |
+| `accepted` | Accepté : la commande passe à `paid` |
+| `refused` | Refusé (`failureReason`) : la commande reste `created`, le client peut réessayer |
+| `refunded` | Remboursé |
+
+- La commande est validée (`paid`) **uniquement** à la réception du webhook signé de paiement
+  accepté, jamais sur la seule confirmation du navigateur.
+- Le montant est celui calculé à la validation (`grandTotalCents`) ; une commande à 0 € est
+  validée sans paiement.
+- Webhooks idempotents ; un paiement accepté sur une commande annulée entre-temps est
+  remboursé automatiquement. Une commande payée s'annule uniquement par le remboursement.
+- **Kong** doit exposer `POST /v1/payments/webhook` **sans authentification** : l'authenticité
+  est vérifiée par la signature du prestataire.
+
+#### Tester le paiement
+
+En développement, `PAYMENT_PROVIDER=fake` (par défaut dans `docker-compose.yml`) simule le
+prestataire :
+
+```bash
+# 1. POST /v1/orders/:orderId/payments → noter l'authorizationId (fake_pi_…) dans la collection order_payments
+# 2. Simuler la réponse du prestataire
+npm run payment:simulate -- --payment fake_pi_… --result accepted   # ou refused, refunded
+```
+
+Avec Stripe en mode test : renseigner `PAYMENT_PROVIDER=stripe`, `STRIPE_SECRET_KEY=sk_test_…`,
+puis lancer `stripe listen --forward-to localhost:3001/v1/payments/webhook` (Stripe CLI) et copier
+le secret `whsec_…` affiché dans `STRIPE_WEBHOOK_SECRET`. Carte de test : `4242 4242 4242 4242`.
+
+### Événements (Event Bus)
+
+Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = type :
+
+| Type | Quand | Usage |
+| ---- | ----- | ----- |
+| `order.created` | Commande validée | Reporting |
+| `order.status_changed` | Chaque changement de statut (`from`, `to`) | Livraison (création à `paid`), Reporting |
+| `payment.accepted` / `payment.refused` / `payment.refunded` | Suivi des paiements | Reporting |
+
+```json
+{
+  "id": "01a1ca4a-…",
+  "type": "order.created",
+  "version": 1,
+  "occurredAt": "2026-11-11T10:00:00.000Z",
+  "source": "order-service",
+  "data": { "orderId": "…", "orderNumber": "GF-20261111-SUXMS6", "restaurantId": "…", "totals": { "grandTotalCents": 3292 }, "items": [], "delivery": { "address": {}, "contact": {} } }
+}
+```
+
+- Les événements sont d'abord enregistrés dans `order_events` **dans la transaction de la
+  commande** (outbox), puis publiés par un relais : aucun événement n'est perdu si RabbitMQ est
+  indisponible, il est publié à son retour.
+- Livraison **au moins une fois** : dédoublonner sur `id` (aussi dans `messageId` AMQP).
+- Format **provisoire**, à aligner sur le catalogue d'événements commun (SCRUM-110).
+
+Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goodfood`).
+
 ### Erreurs
 
 | Code | Cas |
 | ---- | --- |
 | 400 | Corps invalide ou champ inconnu, choix incompatibles avec les options du produit |
 | 401 | Jeton absent, invalide ou expiré |
-| 403 | Rôle autre que `client` |
-| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier |
-| 409 | Panier contenant des articles d'un autre restaurant ; panier modifié entre-temps par une autre requête |
-| 422 | Produit en rupture, quantité maximale (99) dépassée |
-| 503 | Catalogue injoignable ou trop lent (`CATALOGUE_TIMEOUT_MS`) |
+| 400 | Webhook de paiement à la signature invalide |
+| 403 | Rôle non autorisé ; restaurant dont le franchisé n'a pas la charge ; annulation d'une commande déjà payée par le client |
+| 404 | Produit ou restaurant introuvable dans le Catalogue, article absent du panier, commande inexistante, d'un autre client ou d'un autre restaurant |
+| 409 | Panier contenant des articles d'un autre restaurant ; panier ou commande modifiés entre-temps ; articles plus disponibles à la validation ; commande déjà payée ; annulation d'une commande payée sans remboursement |
+| 422 | Produit en rupture, quantité maximale (99) dépassée ; panier vide, montant minimal non atteint, code promo invalide ; transition de statut interdite |
+| 503 | Catalogue ou prestataire de paiement injoignable |
 
 ## Développement sans Docker pour l'API
 
@@ -153,6 +347,16 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `CATALOGUE_URL`              | http://localhost:3000 | URL du Catalogue (dans Docker : `CATALOGUE_DOCKER_URL`, par défaut `http://host.docker.internal:3000`) |
 | `CATALOGUE_TIMEOUT_MS`       | 3000        | Délai maximal d'une requête au Catalogue                   |
 | `AUTH_JWT_PUBLIC_KEY`        | (vide)      | Clé publique RS256 du service Auth (**provisoire**) ; vide = toutes les routes refusées (401) |
+| `EVENT_BUS_URL`              | (vide)      | URL AMQP de RabbitMQ (dans Docker : service `rabbitmq`) ; vide = événements conservés en attente |
+| `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange `topic` des événements                        |
+| `OUTBOX_RELAY_ENABLED`       | true        | Publier les événements en attente                          |
+| `OUTBOX_RELAY_INTERVAL_MS`   | 1000        | Intervalle de publication des événements en attente        |
+| `PAYMENT_PROVIDER`           | stripe (`fake` dans Docker) | `stripe` ou `fake` (développement, interdit en production) |
+| `STRIPE_SECRET_KEY`          | (vide)      | Clé secrète Stripe (`sk_test_…` / `sk_live_…`), obligatoire avec `stripe` |
+| `STRIPE_WEBHOOK_SECRET`      | (vide)      | Secret de signature des webhooks Stripe (`whsec_…`), obligatoire avec `stripe` |
+| `PAYMENT_WEBHOOK_SECRET`     | dev-webhook-secret | Secret de signature des webhooks du prestataire simulé |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | goodfood | Identifiants RabbitMQ de développement            |
+| `RABBITMQ_EXPOSED_PORT` / `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 5672 / 15672 | Ports RabbitMQ exposés sur la machine hôte |
 
 ## Scripts npm
 
@@ -167,8 +371,10 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test`       | Tests unitaires                                 |
 | `npm run test:e2e`   | Tests end-to-end (base Docker lancée ; depuis l'hôte : `MONGO_URI=mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true`) |
 | `npm run test:cov`   | Couverture de tests                             |
+| `npm run seed`       | Promotions de développement                     |
+| `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
 | `npm run auth:dev-keys` | Générer les clés de dev pour les jetons      |
-| `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`) |
+| `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` répétable) |
 
 ## Image de production
 
@@ -187,5 +393,5 @@ test/           tests end-to-end
 docs/           documentation projet (architecture, décisions)
 .github/        pipeline CI
 Dockerfile      images development / production
-docker-compose.yml  environnement de dev (API + MongoDB)
+docker-compose.yml  environnement de dev (API + MongoDB + RabbitMQ)
 ```
