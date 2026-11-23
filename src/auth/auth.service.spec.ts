@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { UserRole } from './user-role.enum';
 
 const USER_ID = '01a181e3-dd40-7f7a-b7c4-3a8f6a2b5b04';
+const RESTAURANT_ID = '01a181e3-dd40-7f7a-b7c4-000000000001';
 
 function generateKeys() {
   return generateKeyPairSync('rsa', {
@@ -36,8 +37,30 @@ describe('AuthService', () => {
     const service = createService(keys.publicKey);
 
     await expect(
-      service.verify(sign({ sub: USER_ID, role: UserRole.FRANCHISEE })),
-    ).resolves.toEqual({ id: USER_ID, role: UserRole.FRANCHISEE });
+      service.verify(sign({ sub: USER_ID, role: UserRole.CLIENT })),
+    ).resolves.toEqual({
+      id: USER_ID,
+      role: UserRole.CLIENT,
+      restaurantIds: [],
+    });
+  });
+
+  it('lit les restaurants accessibles d’un franchisé, sans doublon', async () => {
+    const service = createService(keys.publicKey);
+
+    await expect(
+      service.verify(
+        sign({
+          sub: USER_ID,
+          role: UserRole.FRANCHISEE,
+          restaurantIds: [RESTAURANT_ID, RESTAURANT_ID],
+        }),
+      ),
+    ).resolves.toEqual({
+      id: USER_ID,
+      role: UserRole.FRANCHISEE,
+      restaurantIds: [RESTAURANT_ID],
+    });
   });
 
   it('accepte une clé publique écrite sur une ligne avec des \\n', async () => {
@@ -70,6 +93,19 @@ describe('AuthService', () => {
     [
       'dont le sub n’est pas un UUID',
       () => sign({ sub: 'cecile', role: 'admin' }),
+    ],
+    [
+      'dont les restaurants ne sont pas une liste',
+      () => sign({ sub: USER_ID, role: 'franchisee', restaurantIds: 'r1' }),
+    ],
+    [
+      'dont un restaurant n’est pas un UUID',
+      () =>
+        sign({
+          sub: USER_ID,
+          role: 'franchisee',
+          restaurantIds: [RESTAURANT_ID, 'oberkampf'],
+        }),
     ],
     ['mal formé', () => 'pas-un-jwt'],
   ])('refuse un jeton %s', async (_case, buildToken) => {

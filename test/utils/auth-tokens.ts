@@ -16,7 +16,12 @@ export function useTestAuthKeys(): void {
 }
 
 export function signTestToken(
-  payload: { sub: string; role: UserRole | string; exp?: number },
+  payload: {
+    sub: string;
+    role: UserRole | string;
+    restaurantIds?: string[];
+    exp?: number;
+  },
   privateKey = keys.privateKey,
 ): string {
   return jwt.sign(payload, {

@@ -1,5 +1,7 @@
-// DEV UNIQUEMENT — PROVISOIRE : imite le jeton supposé du microservice Auth (RS256, claims sub et role).
+// DEV UNIQUEMENT — PROVISOIRE : imite le jeton supposé du microservice Auth
+// (RS256, claims sub, role et restaurantIds pour un franchisé).
 import { JwtService } from '@nestjs/jwt';
+import { isUUID } from 'class-validator';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -12,6 +14,8 @@ const { values } = parseArgs({
   options: {
     role: { type: 'string', default: UserRole.CLIENT },
     user: { type: 'string' },
+    // Restaurant géré par un franchisé ; à répéter pour en donner plusieurs
+    restaurant: { type: 'string', multiple: true, default: [] },
     expires: { type: 'string', default: '8h' },
   },
 });
@@ -33,8 +37,16 @@ if (!Object.values(UserRole).includes(role)) {
 // Réutiliser --user pour retrouver le même panier d'un jeton à l'autre
 const userId = values.user ?? uuidv7();
 
+const restaurantIds = values.restaurant;
+const invalid = restaurantIds.filter((id) => !isUUID(id));
+if (invalid.length > 0) {
+  fail(
+    `Identifiant de restaurant invalide (UUID attendu) : ${invalid.join(', ')}`,
+  );
+}
+
 const token = new JwtService().sign(
-  { sub: userId, role },
+  { sub: userId, role, ...(restaurantIds.length > 0 && { restaurantIds }) },
   {
     privateKey: readFileSync(PRIVATE_KEY_PATH, 'utf8'),
     algorithm: 'RS256',
@@ -42,5 +54,10 @@ const token = new JwtService().sign(
   },
 );
 
-console.error(`Utilisateur : ${userId} (${role})`);
+console.error(
+  `Utilisateur : ${userId} (${role})` +
+    (restaurantIds.length > 0
+      ? ` — restaurants : ${restaurantIds.join(', ')}`
+      : ''),
+);
 console.log(token);
