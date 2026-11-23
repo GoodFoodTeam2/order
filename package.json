@@ -20,12 +20,15 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "auth:dev-keys": "ts-node scripts/auth-dev-keys.ts",
+    "auth:dev-token": "ts-node scripts/auth-dev-token.ts",
     "prepare": "husky"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.9",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.2.9",
+    "@nestjs/jwt": "^11.0.2",
     "@nestjs/mongoose": "^11.0.4",
     "@nestjs/platform-express": "^11.2.9",
     "@nestjs/swagger": "^11.4.8",

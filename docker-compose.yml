@@ -9,6 +9,12 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: ${PORT:-3000}
       MONGO_URI: mongodb://mongo:27017/${MONGO_DB:-order}?replicaSet=rs0
+      CATALOGUE_URL: ${CATALOGUE_DOCKER_URL:-http://host.docker.internal:3000}
+      CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
+      AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY:-}
+    # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     ports:
       - '${APP_EXPOSED_PORT:-3001}:${PORT:-3000}'
     depends_on:
