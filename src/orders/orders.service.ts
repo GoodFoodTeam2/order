@@ -23,6 +23,7 @@ import { AddressDto, CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { OrderPageResponseDto } from './dto/order-page-response.dto';
 import { OrderResponseDto } from './dto/order-response.dto';
+import { UpdatePreparationStatusDto } from './dto/update-preparation-status.dto';
 import {
   OrderEventType,
   orderCreatedPayload,
@@ -181,6 +182,50 @@ export class OrdersService {
     query: ListOrdersQueryDto,
   ): Promise<OrderPageResponseDto> {
     return this.listPage({ customerId }, query);
+  }
+
+  /** Commandes d'un restaurant (suivi par le franchisé), les plus récentes d'abord. */
+  listForRestaurant(
+    restaurantId: string,
+    query: ListOrdersQueryDto,
+  ): Promise<OrderPageResponseDto> {
+    return this.listPage({ restaurantId }, query);
+  }
+
+  /** Commande d'un restaurant ; 404 si elle n'existe pas ou appartient à un autre restaurant. */
+  async findForRestaurant(
+    restaurantId: string,
+    orderId: string,
+  ): Promise<OrderResponseDto> {
+    const order = await this.orders
+      .findOne({ _id: orderId, restaurantId })
+      .lean<Order>()
+      .exec();
+    if (!order) {
+      throw new NotFoundException(`Commande introuvable : ${orderId}`);
+    }
+    return OrderResponseDto.fromSchema(order);
+  }
+
+  /**
+   * Avancement de la préparation par le restaurant (`preparing`, puis `completed`),
+   * selon le cycle de vie : seule une commande payée est prise en charge.
+   */
+  async updatePreparationStatus(
+    restaurantId: string,
+    orderId: string,
+    status: UpdatePreparationStatusDto['status'],
+    actor: Actor,
+    meta: RequestMeta = NO_META,
+  ): Promise<OrderResponseDto> {
+    // Le restaurant d'une commande ne change jamais : le contrôle préalable suffit
+    const belongsToRestaurant = await this.orders
+      .exists({ _id: orderId, restaurantId })
+      .exec();
+    if (!belongsToRestaurant) {
+      throw new NotFoundException(`Commande introuvable : ${orderId}`);
+    }
+    return this.changeStatus(orderId, status, actor, meta);
   }
 
   /** Commande brute (usage interne : paiement). */

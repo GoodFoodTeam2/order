@@ -440,6 +440,139 @@ describe('OrdersService', () => {
     });
   });
 
+  describe('suivi par le restaurant', () => {
+    const OTHER_RESTAURANT = '01a181e3-dd40-7f7a-b7c4-00000000ffff';
+    const FRANCHISEE = {
+      type: ActorType.FRANCHISEE,
+      id: '01a181e3-dd43-7000-8000-000000000001',
+    };
+    const SYSTEM = { type: ActorType.SYSTEM, id: null };
+
+    async function createPaidOrderAt(createdAt: string) {
+      const order = await createOrderAt(createdAt);
+      return service.changeStatus(order.id, OrderStatus.PAID, SYSTEM);
+    }
+
+    it('liste les commandes du restaurant, tous clients confondus', async () => {
+      const mine = await createOrderAt('2026-11-01T12:00:00Z');
+      const other = await createOrderAt('2026-11-02T12:00:00Z', OTHER_CUSTOMER);
+
+      const page = await service.listForRestaurant(RESTAURANT.id, {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(page.items.map((order) => order.id)).toEqual([other.id, mine.id]);
+      expect(page.total).toBe(2);
+    });
+
+    it('filtre les commandes à préparer et en préparation', async () => {
+      await createOrderAt('2026-11-01T12:00:00Z');
+      const toPrepare = await createPaidOrderAt('2026-11-02T12:00:00Z');
+      const inProgress = await createPaidOrderAt('2026-11-03T12:00:00Z');
+      await service.updatePreparationStatus(
+        RESTAURANT.id,
+        inProgress.id,
+        OrderStatus.PREPARING,
+        FRANCHISEE,
+      );
+
+      const page = await service.listForRestaurant(RESTAURANT.id, {
+        page: 1,
+        limit: 20,
+        status: [OrderStatus.PAID, OrderStatus.PREPARING],
+      });
+
+      expect(page.items.map((order) => [order.id, order.status])).toEqual([
+        [inProgress.id, OrderStatus.PREPARING],
+        [toPrepare.id, OrderStatus.PAID],
+      ]);
+    });
+
+    it('ne montre pas les commandes d’un autre restaurant', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.listForRestaurant(OTHER_RESTAURANT, { page: 1, limit: 20 }),
+      ).resolves.toMatchObject({ items: [], total: 0 });
+      await expect(
+        service.findForRestaurant(OTHER_RESTAURANT, order.id),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('renvoie le détail d’une commande du restaurant', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.findForRestaurant(RESTAURANT.id, order.id),
+      ).resolves.toMatchObject({ id: order.id, restaurantId: RESTAURANT.id });
+    });
+
+    it('fait avancer la préparation, datée et tracée au nom du franchisé', async () => {
+      const order = await createPaidOrderAt('2026-11-01T12:00:00Z');
+
+      const preparing = await service.updatePreparationStatus(
+        RESTAURANT.id,
+        order.id,
+        OrderStatus.PREPARING,
+        FRANCHISEE,
+        { ipAddress: '203.0.113.9', userAgent: 'admin-web' },
+      );
+      const completed = await service.updatePreparationStatus(
+        RESTAURANT.id,
+        order.id,
+        OrderStatus.COMPLETED,
+        FRANCHISEE,
+      );
+
+      expect(preparing.status).toBe(OrderStatus.PREPARING);
+      expect(preparing.preparingAt).toBeInstanceOf(Date);
+      expect(completed.status).toBe(OrderStatus.COMPLETED);
+      expect(completed.completedAt).toBeInstanceOf(Date);
+      expect(
+        auditLogs
+          .all()
+          .filter((log) => log.actorType === ActorType.FRANCHISEE)
+          .map((log) => [log.after, log.actorId, log.ipAddress]),
+      ).toEqual([
+        [{ status: 'preparing' }, FRANCHISEE.id, '203.0.113.9'],
+        [{ status: 'completed' }, FRANCHISEE.id, null],
+      ]);
+      expect(
+        events.all().filter((event) => event.type === 'order.status_changed'),
+      ).toHaveLength(3);
+    });
+
+    it('refuse de préparer une commande non payée', async () => {
+      const order = await createOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.updatePreparationStatus(
+          RESTAURANT.id,
+          order.id,
+          OrderStatus.PREPARING,
+          FRANCHISEE,
+        ),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('refuse de modifier la commande d’un autre restaurant, sans la toucher', async () => {
+      const order = await createPaidOrderAt('2026-11-01T12:00:00Z');
+
+      await expect(
+        service.updatePreparationStatus(
+          OTHER_RESTAURANT,
+          order.id,
+          OrderStatus.PREPARING,
+          FRANCHISEE,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.findForRestaurant(RESTAURANT.id, order.id),
+      ).resolves.toMatchObject({ status: OrderStatus.PAID, preparingAt: null });
+    });
+  });
+
   describe('cycle de vie', () => {
     it('le client annule une commande non payée', async () => {
       const order = await createOrder();

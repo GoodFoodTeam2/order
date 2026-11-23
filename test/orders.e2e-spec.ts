@@ -193,6 +193,92 @@ describe('Commandes (e2e)', () => {
       .expect(400);
   });
 
+  it('le franchisé suit les commandes de son restaurant uniquement', async () => {
+    await fillCart();
+    const order = orderOf(
+      await http()
+        .post('/v1/orders')
+        .set('Authorization', auth)
+        .send(CHECKOUT)
+        .expect(201),
+    );
+    // Paiement accepté (testé dans payments.e2e-spec.ts)
+    await connection
+      .collection('orders')
+      .updateOne(
+        { _id: order.id as never },
+        { $set: { status: 'paid', paidAt: new Date() } },
+      );
+    const franchisee = bearer(
+      signTestToken({
+        sub: uuidv7(),
+        role: UserRole.FRANCHISEE,
+        restaurantIds: [RESTAURANT.id],
+      }),
+    );
+    const otherFranchisee = bearer(
+      signTestToken({
+        sub: uuidv7(),
+        role: UserRole.FRANCHISEE,
+        restaurantIds: [uuidv7()],
+      }),
+    );
+    const base = `/v1/back-office/restaurants/${RESTAURANT.id}/orders`;
+
+    await http()
+      .get(`${base}?status=paid&status=preparing&limit=100`)
+      .set('Authorization', franchisee)
+      .expect(200)
+      .expect((response) => {
+        const ids = (response.body as { items: OrderResponseDto[] }).items.map(
+          (item) => item.id,
+        );
+        expect(ids).toContain(order.id);
+      });
+    await http()
+      .patch(`${base}/${order.id}/status`)
+      .set('Authorization', franchisee)
+      .send({ status: 'preparing' })
+      .expect(200)
+      .expect((response) => {
+        expect(orderOf(response).status).toBe('preparing');
+        expect(typeof orderOf(response).preparingAt).toBe('string');
+      });
+    await http()
+      .patch(`${base}/${order.id}/status`)
+      .set('Authorization', franchisee)
+      .send({ status: 'completed' })
+      .expect(200);
+    // Statut réservé : l'annulation d'une commande payée passe par le remboursement
+    await http()
+      .patch(`${base}/${order.id}/status`)
+      .set('Authorization', franchisee)
+      .send({ status: 'cancelled' })
+      .expect(400);
+
+    // Autre franchisé, client : accès refusé ; commande hors de ce restaurant : 404
+    await http().get(base).set('Authorization', otherFranchisee).expect(403);
+    await http()
+      .patch(`${base}/${order.id}/status`)
+      .set('Authorization', otherFranchisee)
+      .send({ status: 'completed' })
+      .expect(403);
+    await http().get(base).set('Authorization', auth).expect(403);
+    await http()
+      .get(`/v1/back-office/restaurants/${uuidv7()}/orders/${order.id}`)
+      .set(
+        'Authorization',
+        bearer(signTestToken({ sub: uuidv7(), role: UserRole.ADMIN })),
+      )
+      .expect(404);
+
+    const audit = await connection
+      .collection('order_audit_logs')
+      .find({ orderId: order.id, actorType: 'franchisee' })
+      .toArray();
+    expect(audit).toHaveLength(2);
+  });
+
   it('suit le cycle de vie : annulation par le client, transitions contrôlées', async () => {
     await fillCart();
     const order = orderOf(

@@ -31,8 +31,8 @@ import { OrdersService } from './orders.service';
 import { ActorType } from './schemas/order-audit-log.schema';
 
 /**
- * Pilotage du cycle de vie par un administrateur. Le suivi des commandes par les
- * franchisés (liste par restaurant, accès limité à leur restaurant) relève de SCRUM-101.
+ * Pilotage du cycle de vie par un administrateur, toutes commandes confondues. Le suivi
+ * par restaurant (franchisés) est dans `RestaurantOrdersController`.
  */
 @ApiTags('Back-office — Commandes')
 @ApiBearerAuth()
