@@ -3,6 +3,7 @@ import {
   IsDefined,
   IsEmail,
   IsISO31661Alpha2,
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsPhoneNumber,
@@ -90,6 +91,18 @@ export class CreateOrderDto {
   @IsString()
   @Matches(/^[A-Za-z0-9_-]{2,40}$/, { message: 'promotionCode invalide' })
   promotionCode?: string;
+
+  /**
+   * Heure de livraison choisie : début d'un créneau renvoyé par la Livraison
+   * (`GET /delivery/v1/restaurants/{restaurantId}/delivery-slots`, `startsAt`), en ISO 8601
+   * avec fuseau. Absente : livraison dès que possible.
+   */
+  @IsOptional()
+  @IsISO8601({ strict: true, strictSeparator: true })
+  @Matches(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/, {
+    message: 'requestedDeliveryAt doit préciser l’heure et le fuseau',
+  })
+  requestedDeliveryAt?: string;
 
   /** Remarque pour le restaurant. */
   @IsOptional()

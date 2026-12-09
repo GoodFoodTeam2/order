@@ -217,6 +217,52 @@ describe('OrdersService', () => {
       ]);
     });
 
+    it('transmet à la Livraison l’heure de livraison choisie', async () => {
+      // Début de créneau dans deux heures, aligné sur le quart d'heure
+      const slot = new Date(
+        Math.ceil((Date.now() + 2 * 3600_000) / 900_000) * 900_000,
+      );
+
+      const order = await createOrder({
+        ...checkout,
+        requestedDeliveryAt: slot.toISOString(),
+      });
+
+      expect(order.requestedDeliveryAt).toEqual(slot);
+      expect(events.all()[0].payload).toMatchObject({
+        delivery: {
+          requestedAt: slot.toISOString(),
+          address: expect.objectContaining({ city: 'Toulouse' }) as unknown,
+        },
+      });
+    });
+
+    it('livre dès que possible sans heure choisie', async () => {
+      const order = await createOrder();
+
+      expect(order.requestedDeliveryAt).toBeNull();
+      expect(events.all()[0].payload).toMatchObject({
+        delivery: { requestedAt: null },
+      });
+    });
+
+    it('refuse une heure de livraison qui n’est pas un début de créneau, sans toucher au panier', async () => {
+      const notASlot = new Date(
+        Math.ceil((Date.now() + 2 * 3600_000) / 900_000) * 900_000 + 5 * 60_000,
+      );
+
+      await expect(
+        createOrder({
+          ...checkout,
+          requestedDeliveryAt: notASlot.toISOString(),
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(orders.all()).toEqual([]);
+      await expect(carts.getCart(CUSTOMER)).resolves.toMatchObject({
+        items: [expect.anything(), expect.anything()],
+      });
+    });
+
     it('applique les promotions automatiques et le code saisi', async () => {
       await promotionModel.create({
         label: 'Livraison offerte',

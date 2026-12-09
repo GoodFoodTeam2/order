@@ -342,6 +342,21 @@ describe('Commandes (e2e)', () => {
       400,
     ],
     ['un code promo inconnu', { promotionCode: 'INCONNU' }, 422],
+    [
+      'une heure de livraison sans fuseau',
+      { requestedDeliveryAt: '2030-01-01T12:00:00' },
+      400,
+    ],
+    [
+      'une heure de livraison sans heure',
+      { requestedDeliveryAt: '2030-01-01' },
+      400,
+    ],
+    [
+      'une heure de livraison passée',
+      { requestedDeliveryAt: '2026-01-01T12:00:00Z' },
+      422,
+    ],
     ['une adresse de livraison absente', { shippingAddress: undefined }, 400],
     ['des coordonnées client absentes', { customer: undefined }, 400],
   ])('refuse %s', async (label, overrides, status) => {
