@@ -368,6 +368,16 @@ docker compose up -d mongo   # la base reste dans Docker
 npm run start:dev
 ```
 
+Le replica set `rs0` est déclaré sous le nom `mongo:27017` : l'API dans Docker le joint
+directement, et depuis l'hôte, `directConnection=true` évite de suivre ce nom. Une base créée
+avant ce changement est encore déclarée sous `localhost:27017` (l'API dans Docker n'y accède
+pas : `ECONNREFUSED 127.0.0.1:27017`). La corriger une fois :
+
+```bash
+docker compose exec mongo mongosh --quiet --eval \
+  "c = rs.conf(); c.members[0].host = 'mongo:27017'; rs.reconfig(c, { force: true }).ok"
+```
+
 ## Variables d'environnement
 
 Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
