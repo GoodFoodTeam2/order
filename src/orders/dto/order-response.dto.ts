@@ -67,6 +67,8 @@ export class OrderResponseDto {
   grandTotalCents: number;
   /** Validation du panier par le client (commande passée, pas encore payée). */
   submittedAt: Date;
+  /** Heure de livraison choisie (début du créneau) ; `null` : dès que possible. */
+  requestedDeliveryAt: Date | null;
   /** Paiement accepté ; `null` tant que le statut n'a pas été atteint (idem ci-dessous). */
   paidAt: Date | null;
   preparingAt: Date | null;
@@ -130,6 +132,7 @@ export class OrderResponseDto {
       taxTotalCents: order.taxTotalCents,
       grandTotalCents: order.grandTotalCents,
       submittedAt: order.submittedAt,
+      requestedDeliveryAt: order.requestedDeliveryAt ?? null,
       // Commandes antérieures à l'ajout de ces champs : absents en base
       paidAt: order.paidAt ?? null,
       preparingAt: order.preparingAt ?? null,

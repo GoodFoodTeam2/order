@@ -137,6 +137,10 @@ export class Order {
   @Prop({ type: Date, required: true })
   submittedAt: Date;
 
+  /** Heure de livraison choisie (début du créneau) ; `null` : dès que possible. */
+  @Prop({ type: Date, default: null })
+  requestedDeliveryAt: Date | null;
+
   /** Date du paiement accepté, `null` tant que la commande n'est pas payée. */
   @Prop({ type: Date, default: null })
   paidAt: Date | null;

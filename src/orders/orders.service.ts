@@ -29,6 +29,7 @@ import {
   orderCreatedPayload,
   orderStatusChangedPayload,
 } from './order-events';
+import { requestedDeliveryAtError } from './delivery-slot';
 import { generateOrderNumber } from './order-number';
 import { computeOrderTotals } from './order-pricing';
 import {
@@ -78,6 +79,9 @@ export class OrdersService {
       throw new UnprocessableEntityException('Le panier est vide');
     }
 
+    const now = new Date();
+    const requestedDeliveryAt = this.requestedDeliveryAt(dto, now);
+
     const restaurant = await this.catalogue.getRestaurant(cart.restaurant.id);
     if (!restaurant) {
       throw new UnprocessableEntityException(
@@ -96,7 +100,6 @@ export class OrdersService {
       );
     }
 
-    const now = new Date();
     const applied = await this.promotions.resolve(
       {
         restaurantId: restaurant.id,
@@ -120,6 +123,7 @@ export class OrdersService {
       restaurantName: restaurant.name,
       status: OrderStatus.CREATED,
       submittedAt: now,
+      requestedDeliveryAt,
       currency: currencyOf(restaurant),
       ...totals,
       customerSnapshot: { id: customerId, ...dto.customer },
@@ -159,6 +163,19 @@ export class OrdersService {
     });
 
     return OrderResponseDto.fromSchema(created);
+  }
+
+  /** Heure de livraison demandée, vérifiée ; `null` : dès que possible. */
+  private requestedDeliveryAt(dto: CreateOrderDto, now: Date): Date | null {
+    if (!dto.requestedDeliveryAt) {
+      return null;
+    }
+    const requestedAt = new Date(dto.requestedDeliveryAt);
+    const error = requestedDeliveryAtError(requestedAt, now);
+    if (error) {
+      throw new UnprocessableEntityException(error);
+    }
+    return requestedAt;
   }
 
   /** Commande du client ; 404 si elle n'existe pas ou appartient à un autre client. */

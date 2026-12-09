@@ -173,9 +173,17 @@ paiement), avec le **total calculé côté serveur**.
   "shippingAddress": { "line1": "12 rue du Taur", "postalCode": "31000", "city": "Toulouse", "countryIsoCode": "FR", "instructions": "Digicode 1234" },
   "billingAddress": null,
   "promotionCode": "BIENVENUE10",
+  "requestedDeliveryAt": "2026-11-18T12:15:00+01:00",
   "note": "Sans oignons svp"
 }
 ```
+
+`requestedDeliveryAt` (facultatif) : heure de livraison choisie, à prendre parmi les créneaux
+de la Livraison (`GET /delivery/v1/restaurants/{restaurantId}/delivery-slots`, champ
+`startsAt`). ISO 8601 avec fuseau ; début de créneau (toutes les 15 minutes), dans le futur et
+dans les 7 jours (`400` si mal formée, `422` sinon). Absente : livraison dès que possible. La
+Livraison vérifie le créneau complet (horaires, temps de préparation) à réception de
+`order.created`.
 
 À la validation :
 
@@ -314,8 +322,8 @@ Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = typ
 
 | Type | Quand | Usage |
 | ---- | ----- | ----- |
-| `order.created` | Commande validée | Reporting |
-| `order.status_changed` | Chaque changement de statut (`from`, `to`) | Livraison (création à `paid`), Reporting |
+| `order.created` | Commande validée | Livraison (création de la livraison, créneau `delivery.requestedAt`), Reporting |
+| `order.status_changed` | Chaque changement de statut (`from`, `to`) | Livraison (planification à `paid`, préparation, annulation), Reporting |
 | `payment.accepted` / `payment.refused` / `payment.refunded` | Suivi des paiements | Reporting |
 
 ```json
@@ -325,7 +333,7 @@ Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = typ
   "version": 1,
   "occurredAt": "2026-11-11T10:00:00.000Z",
   "source": "order-service",
-  "data": { "orderId": "…", "orderNumber": "GF-20261111-SUXMS6", "restaurantId": "…", "totals": { "grandTotalCents": 3292 }, "items": [], "delivery": { "address": {}, "contact": {} } }
+  "data": { "orderId": "…", "orderNumber": "GF-20261111-SUXMS6", "restaurantId": "…", "totals": { "grandTotalCents": 3292 }, "items": [], "delivery": { "requestedAt": "2026-11-18T11:15:00.000Z", "address": {}, "contact": {} } }
 }
 ```
 

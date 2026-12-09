@@ -3,7 +3,8 @@ import { Order } from './schemas/order.schema';
 
 /**
  * Événements publiés sur l'Event Bus (clé de routage = type).
- * La Livraison crée la livraison à `order.status_changed` vers `paid` ;
+ * La Livraison crée la livraison à `order.created` (avec le créneau choisi) et la planifie à
+ * `order.status_changed` vers `paid` ;
  * le Reporting consomme l'ensemble.
  */
 export enum OrderEventType {
@@ -48,6 +49,10 @@ export function orderCreatedPayload(order: Order): Record<string, unknown> {
     })),
     // Données nécessaires à la livraison (pas d'e-mail : minimisation des données)
     delivery: {
+      // Début du créneau choisi ; `null` : dès que possible (contrat : EVENTS.md de la Livraison)
+      requestedAt: order.requestedDeliveryAt
+        ? order.requestedDeliveryAt.toISOString()
+        : null,
       address: order.shippingAddress,
       contact: {
         firstName: order.customerSnapshot.firstName,
