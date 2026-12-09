@@ -97,29 +97,30 @@ Toutes les routes sont versionnées (`/v1`). Montants en **centimes**.
 
 ### Authentification
 
-> ⚠️ **Authentification provisoire**, identique au Catalogue. En attente de validation de la
-> méthode côté microservice Auth, les routes vérifient un **jeton JWT** (RS256, claims `sub`,
-> `role` et, pour un franchisé, `restaurantIds`) avec la clé publique `AUTH_JWT_PUBLIC_KEY`.
-> **Ce fonctionnement risque de changer**.
+Jetons du microservice Auth (dépôt `auth`, `TokenService`), comme la Livraison, le Reporting et
+Kong : `Authorization: Bearer <JWT>` signé en **HS256** avec la clé partagée `JWT_SIGNING_KEY`
+(même valeur que dans l'Auth et Kong). Vérifiés : signature (tout autre algorithme est refusé),
+`exp` et `nbf` (60 s de tolérance), `iss` (`GoodFood.Auth`) et `aud` (`GoodFood.Services`).
+Kong vérifie déjà le jeton ; la Commande le vérifie aussi et applique les droits fins.
 
-Les routes du panier et des commandes du client exigent l'en-tête `Authorization: Bearer <jeton>`
-d'un utilisateur de rôle `client`. Le client est identifié par le claim `sub` : il n'accède qu'à
-son propre panier et à ses propres commandes.
+| Rôle dans le jeton (`role`) | Rôle dans la Commande | Accès |
+| --------------------------- | --------------------- | ----- |
+| `Client` | `client` | son panier et ses commandes (claim `sub`) |
+| `Franchise` | `franchisee` | les commandes de son restaurant (claim `restaurant_id`, obligatoire : jeton refusé sans lui) |
+| `Admin` | `admin` | tous les restaurants |
 
-Un **franchisé** (rôle `franchisee`) n'accède qu'aux commandes des restaurants listés dans le
-claim `restaurantIds` (liste d'UUID, nom **provisoire** à aligner avec le service Auth) ; un
-**administrateur** accède à tous les restaurants.
+Les autres rôles de l'Auth (`Courier`, `InternalService`) n'ont aucune route ici : jeton refusé
+(`401`).
+
+Pour tester sans lancer l'Auth, générer un jeton au même format (clé lue dans `.env`) :
 
 ```bash
-npm run auth:dev-keys                          # une seule fois : clés dans .keys/ (ignoré par git)
-# copier la ligne AUTH_JWT_PUBLIC_KEY affichée dans .env, puis redémarrer l'API
 npm run auth:dev-token                         # jeton d'un nouveau client
 npm run auth:dev-token -- --user <uuid>        # jeton d'un client existant (retrouver son panier)
-npm run auth:dev-token -- --role franchisee --restaurant <uuid>   # franchisé (--restaurant répétable)
+npm run auth:dev-token -- --role franchisee --restaurant <uuid>   # franchisé de ce restaurant
 ```
 
-> Pour qu'un même jeton fonctionne sur le Catalogue et la Commande, utiliser la même clé
-> publique dans les deux services (copier `.keys/` du Catalogue, ou sa ligne `AUTH_JWT_PUBLIC_KEY`).
+Le même jeton fonctionne sur tous les services qui partagent `JWT_SIGNING_KEY`.
 
 ### Panier
 
@@ -383,7 +384,9 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `MONGO_EXPRESS_EXPOSED_PORT` | 8082        | Port de Mongo Express sur la machine hôte                  |
 | `CATALOGUE_URL`              | http://localhost:3000 | URL du Catalogue (dans Docker : `CATALOGUE_DOCKER_URL`, par défaut `http://host.docker.internal:3000`) |
 | `CATALOGUE_TIMEOUT_MS`       | 3000        | Délai maximal d'une requête au Catalogue                   |
-| `AUTH_JWT_PUBLIC_KEY`        | (vide)      | Clé publique RS256 du service Auth (**provisoire**) ; vide = toutes les routes refusées (401) |
+| `JWT_SIGNING_KEY`            | (vide)      | Clé partagée des jetons de l'Auth (HS256), même valeur que `JWT_SIGNING_KEY` du dépôt auth et de Kong ; vide = toutes les routes authentifiées refusées (401) |
+| `JWT_ISSUER`                 | GoodFood.Auth | Émetteur attendu (`iss`)                                 |
+| `JWT_AUDIENCE`               | GoodFood.Services | Audience attendue (`aud`)                            |
 | `EVENT_BUS_URL`              | (vide)      | URL AMQP de RabbitMQ (dans Docker : service `rabbitmq`) ; vide = événements conservés en attente |
 | `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange `topic` des événements                        |
 | `OUTBOX_RELAY_ENABLED`       | true        | Publier les événements en attente                          |
@@ -410,8 +413,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test:cov`   | Couverture de tests                             |
 | `npm run seed`       | Promotions de développement                     |
 | `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
-| `npm run auth:dev-keys` | Générer les clés de dev pour les jetons      |
-| `npm run auth:dev-token -- <options>` | Générer un jeton de dev (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` répétable) |
+| `npm run auth:dev-token -- <options>` | Générer un jeton de dev au format de l'Auth (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` pour un franchisé) |
 
 ## Image de production
 
