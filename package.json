@@ -22,7 +22,6 @@
     "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand",
     "seed": "ts-node src/database/seeds/seed.ts",
     "payment:simulate": "ts-node scripts/payment-simulate.ts",
-    "auth:dev-keys": "ts-node scripts/auth-dev-keys.ts",
     "auth:dev-token": "ts-node scripts/auth-dev-token.ts",
     "prepare": "husky"
   },

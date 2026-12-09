@@ -133,9 +133,9 @@ La date est celle du `changedAt` de l'événement `order.status_changed` corresp
 - **Suivi par le franchisé** (`/v1/back-office/restaurants/:restaurantId/orders`) : liste paginée
   filtrable par statut, détail, et avancement de la préparation (`preparing`, `completed`), audité
   avec l'acteur `franchisee`. Préfixe `back-office` : `/v1/restaurants` est routé vers le Catalogue par Kong.
-- **Accès limité au restaurant (ENF-06)** : le jeton porte la liste des restaurants du franchisé
-  (claim `restaurantIds`, **provisoire** en attendant SCRUM-93 côté Auth). `RestaurantAccessGuard`
-  refuse (403) un restaurant hors de cette liste ; l'administrateur accède à tous les restaurants.
+- **Accès limité au restaurant (ENF-06)** : le jeton de l'Auth porte le restaurant du franchisé
+  (claim `restaurant_id`, un seul restaurant par franchisé). `RestaurantAccessGuard`
+  refuse (403) un autre restaurant ; l'administrateur accède à tous les restaurants.
   La commande est en plus cherchée avec son `restaurantId` (404 sinon) : un franchisé ne peut pas
   atteindre la commande d'un autre restaurant en changeant seulement l'identifiant de commande.
 - **Pagination** : tri par `createdAt` décroissant puis `_id` (UUID v7) pour un ordre stable entre
@@ -189,7 +189,7 @@ La date est celle du `changedAt` de l'événement `order.status_changed` corresp
 | Image de prod       | Dockerfile multi-stage           | Image légère, utilisateur non root                       |
 | API                 | REST versionnée (`/v1`)          | Contrats stables pour le front et Kong (ENF-08)          |
 | Documentation d'API | OpenAPI / Swagger (`/docs`)      | Générée depuis les DTO                                   |
-| Authentification    | JWT RS256 (`sub`, `role`, `restaurantIds`), **provisoire** | Même méthode que le Catalogue, en attente du service Auth ; limitée au module `src/auth/` |
+| Authentification    | Jetons de l'Auth : JWT HS256, clé partagée `JWT_SIGNING_KEY` (`sub`, `role`, `restaurant_id`, `iss`, `aud`) | Même vérification que la Livraison, le Reporting et Kong ; limitée au module `src/auth/` |
 | Event Bus           | RabbitMQ, `amqp-connection-manager` + outbox | Reconnexion automatique ; aucun événement perdu (ENF-01) |
 | Paiement            | Stripe PaymentIntents + webhooks signés | Carte saisie chez Stripe (ENF-05), 3-D Secure, SDK web et mobile |
 | Appels au Catalogue | `fetch` natif + délai maximal    | Pas de dépendance supplémentaire ; erreurs traduites en 404 / 503 |

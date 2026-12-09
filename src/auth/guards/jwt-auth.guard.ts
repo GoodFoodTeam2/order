@@ -7,7 +7,7 @@ import {
 import { AuthService } from '../auth.service';
 import { AuthenticatedRequest } from '../authenticated-request';
 
-// PROVISOIRE : dépend de la méthode d'authentification retenue par le microservice Auth.
+// Jeton du microservice Auth, vérifié par AuthService.
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(private readonly authService: AuthService) {}
