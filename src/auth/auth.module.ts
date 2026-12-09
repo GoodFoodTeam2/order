@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthService } from './auth.service';
 
-// PROVISOIRE : vérification d'un JWT en attendant la méthode retenue par le microservice Auth.
+// Vérification des jetons du microservice Auth (voir AuthService).
 @Module({
   imports: [JwtModule.register({})],
   providers: [AuthService],

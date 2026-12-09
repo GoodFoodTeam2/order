@@ -213,14 +213,14 @@ describe('Commandes (e2e)', () => {
       signTestToken({
         sub: uuidv7(),
         role: UserRole.FRANCHISEE,
-        restaurantIds: [RESTAURANT.id],
+        restaurantId: RESTAURANT.id,
       }),
     );
     const otherFranchisee = bearer(
       signTestToken({
         sub: uuidv7(),
         role: UserRole.FRANCHISEE,
-        restaurantIds: [uuidv7()],
+        restaurantId: uuidv7(),
       }),
     );
     const base = `/v1/back-office/restaurants/${RESTAURANT.id}/orders`;

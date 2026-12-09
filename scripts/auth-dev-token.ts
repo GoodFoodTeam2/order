@@ -1,21 +1,27 @@
-// DEV UNIQUEMENT — PROVISOIRE : imite le jeton supposé du microservice Auth
-// (RS256, claims sub, role et restaurantIds pour un franchisé).
+// DEV UNIQUEMENT : jeton au format du microservice Auth (HS256 signé avec JWT_SIGNING_KEY,
+// iss / aud, rôle Client / Franchise / Admin, restaurant_id pour un franchisé), pour tester
+// la Commande sans lancer l'Auth. Clé lue dans l'environnement ou dans le fichier .env.
 import { JwtService } from '@nestjs/jwt';
 import { isUUID } from 'class-validator';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import {
+  AUTH_ROLE_NAMES,
+  DEFAULT_JWT_AUDIENCE,
+  DEFAULT_JWT_ISSUER,
+} from '../src/auth/auth-token';
 import { UserRole } from '../src/auth/user-role.enum';
 import { uuidv7 } from '../src/common/uuid-v7';
 
-const PRIVATE_KEY_PATH = join(__dirname, '..', '.keys', 'auth-dev-private.pem');
+const ENV_FILE = join(__dirname, '..', '.env');
 
 const { values } = parseArgs({
   options: {
     role: { type: 'string', default: UserRole.CLIENT },
     user: { type: 'string' },
-    // Restaurant géré par un franchisé ; à répéter pour en donner plusieurs
-    restaurant: { type: 'string', multiple: true, default: [] },
+    // Restaurant du franchisé (un seul, comme dans l'Auth)
+    restaurant: { type: 'string' },
     expires: { type: 'string', default: '8h' },
   },
 });
@@ -25,8 +31,14 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-if (!existsSync(PRIVATE_KEY_PATH)) {
-  fail('Clé privée absente : lancer d’abord `npm run auth:dev-keys`.');
+if (existsSync(ENV_FILE)) {
+  process.loadEnvFile(ENV_FILE);
+}
+const signingKey = process.env.JWT_SIGNING_KEY;
+if (!signingKey) {
+  fail(
+    'JWT_SIGNING_KEY absente : copier dans .env la valeur du .env du dépôt auth.',
+  );
 }
 
 const role = values.role as UserRole;
@@ -37,27 +49,31 @@ if (!Object.values(UserRole).includes(role)) {
 // Réutiliser --user pour retrouver le même panier d'un jeton à l'autre
 const userId = values.user ?? uuidv7();
 
-const restaurantIds = values.restaurant;
-const invalid = restaurantIds.filter((id) => !isUUID(id));
-if (invalid.length > 0) {
-  fail(
-    `Identifiant de restaurant invalide (UUID attendu) : ${invalid.join(', ')}`,
-  );
+const restaurantId = values.restaurant;
+if (role === UserRole.FRANCHISEE && !restaurantId) {
+  fail('Un franchisé a un restaurant : --restaurant <uuid>.');
+}
+if (restaurantId && (role !== UserRole.FRANCHISEE || !isUUID(restaurantId))) {
+  fail('--restaurant : UUID attendu, pour un franchisé seulement.');
 }
 
 const token = new JwtService().sign(
-  { sub: userId, role, ...(restaurantIds.length > 0 && { restaurantIds }) },
   {
-    privateKey: readFileSync(PRIVATE_KEY_PATH, 'utf8'),
-    algorithm: 'RS256',
+    sub: userId,
+    role: AUTH_ROLE_NAMES[role],
+    ...(restaurantId && { restaurant_id: restaurantId }),
+  },
+  {
+    secret: signingKey,
+    algorithm: 'HS256',
+    issuer: process.env.JWT_ISSUER || DEFAULT_JWT_ISSUER,
+    audience: process.env.JWT_AUDIENCE || DEFAULT_JWT_AUDIENCE,
     expiresIn: values.expires as `${number}h`,
   },
 );
 
 console.error(
-  `Utilisateur : ${userId} (${role})` +
-    (restaurantIds.length > 0
-      ? ` — restaurants : ${restaurantIds.join(', ')}`
-      : ''),
+  `Utilisateur : ${userId} (${AUTH_ROLE_NAMES[role]})` +
+    (restaurantId ? ` — restaurant : ${restaurantId}` : ''),
 );
 console.log(token);
