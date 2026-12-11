@@ -25,6 +25,13 @@ function idOf(reference: string | { id: string } | null): string | null {
  * la carte est saisie chez Stripe, 3-D Secure compris. Le résultat est notifié par webhook
  * signé (`STRIPE_WEBHOOK_SECRET`) : la confirmation côté navigateur n'est jamais crue.
  */
+/**
+ * Délai d'un appel à Stripe (80 s par défaut). Avec 2 nouvelles tentatives (clé
+ * d'idempotence ajoutée par le SDK, pas de paiement en double) et leurs pauses, un appel
+ * dure au plus ~11 s : la Commande répond avant le délai de Kong (15 s, SCRUM-126).
+ */
+export const STRIPE_TIMEOUT_MS = 3000;
+
 export class StripePaymentProvider implements PaymentProvider {
   readonly name = 'stripe';
   private readonly stripe: StripeClient;
@@ -34,7 +41,12 @@ export class StripePaymentProvider implements PaymentProvider {
     private readonly webhookSecret: string,
     client?: StripeClient,
   ) {
-    this.stripe = client ?? new Stripe(secretKey, { maxNetworkRetries: 2 });
+    this.stripe =
+      client ??
+      new Stripe(secretKey, {
+        maxNetworkRetries: 2,
+        timeout: STRIPE_TIMEOUT_MS,
+      });
   }
 
   async createPayment(

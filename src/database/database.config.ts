@@ -12,5 +12,8 @@ export function buildMongooseOptions(
       'mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true',
     // Les index déclarés dans les schémas sont créés au démarrage (hors production)
     autoIndex: env.NODE_ENV !== 'production',
+    // Base injoignable : échec en 5 s (30 s par défaut), avant le délai de Kong (15 s,
+    // SCRUM-126), au lieu de garder la requête en attente.
+    serverSelectionTimeoutMS: 5000,
   };
 }

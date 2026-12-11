@@ -346,6 +346,21 @@ Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = typ
 
 Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goodfood`).
 
+### Résilience (SCRUM-126)
+
+Kong attend la Commande 15 s au plus, puis répond `504`. Chaque dépendance échoue avant :
+
+| Dépendance | Délai | En cas d'échec |
+| ---------- | ----- | -------------- |
+| MongoDB | 5 s pour trouver le serveur (`serverSelectionTimeoutMS`, 30 s par défaut) | erreur de la requête ; `GET /v1/health` répond `503` en 2 s et Kong écarte la Commande |
+| Catalogue | 3 s (`CATALOGUE_TIMEOUT_MS`) | `503 Catalogue indisponible` |
+| Stripe | 3 s par appel, 2 nouvelles tentatives avec clé d'idempotence (80 s par défaut) | erreur du paiement, sans paiement en double |
+| RabbitMQ | hors requête : événements gardés dans l'outbox | publiés plus tard |
+
+Arrêt propre sur `SIGTERM` (`enableShutdownHooks`) : relais de l'outbox arrêté, connexions à
+RabbitMQ et MongoDB fermées. Aucun état en mémoire entre deux requêtes (panier en base) :
+plusieurs instances peuvent tourner derrière Kong.
+
 ### Erreurs
 
 | Code | Cas |
