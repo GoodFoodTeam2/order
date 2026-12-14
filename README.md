@@ -319,7 +319,10 @@ le secret `whsec_…` affiché dans `STRIPE_WEBHOOK_SECRET`. Carte de test : `42
 
 ### Événements (Event Bus)
 
-Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = type :
+Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = type. Contrat
+commun (enveloppe, champs de chaque événement, règles de version, consommateurs) : catalogue
+des événements du dépôt `gateway`, `docs/EVENTS.md` (SCRUM-110). Toute évolution d'un
+événement y est décrite avant d'être codée ici.
 
 | Type | Quand | Usage |
 | ---- | ----- | ----- |
@@ -342,9 +345,12 @@ Publiés sur RabbitMQ, exchange `topic` `goodfood.events`, clé de routage = typ
   commande** (outbox), puis publiés par un relais : aucun événement n'est perdu si RabbitMQ est
   indisponible, il est publié à son retour.
 - Livraison **au moins une fois** : dédoublonner sur `id` (aussi dans `messageId` AMQP).
-- Format **provisoire**, à aligner sur le catalogue d'événements commun (SCRUM-110).
-
 Console RabbitMQ en développement : <http://localhost:15672> (`goodfood` / `goodfood`).
+
+Pour échanger les événements avec la Livraison et le Reporting lancés sur la même machine,
+brancher l'API sur le bus commun du dépôt `gateway` (lancé avec Kong) dans `.env` :
+`EVENT_BUS_URL_FROM_DOCKER=amqp://goodfood:goodfood@event-bus:5672/%2f` (API dans Docker) ou
+`EVENT_BUS_URL=amqp://goodfood:goodfood@localhost:5670/%2f` (API lancée sur la machine).
 
 ### Résilience (SCRUM-126)
 
@@ -413,6 +419,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `JWT_ISSUER`                 | GoodFood.Auth | Émetteur attendu (`iss`)                                 |
 | `JWT_AUDIENCE`               | GoodFood.Services | Audience attendue (`aud`)                            |
 | `EVENT_BUS_URL`              | (vide)      | URL AMQP de RabbitMQ (dans Docker : service `rabbitmq`) ; vide = événements conservés en attente |
+| `EVENT_BUS_URL_FROM_DOCKER`  | (vide)      | URL AMQP utilisée par l'API dans Docker à la place du RabbitMQ du dépôt (bus commun : `amqp://goodfood:goodfood@event-bus:5672/%2f`) |
 | `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange `topic` des événements                        |
 | `OUTBOX_RELAY_ENABLED`       | true        | Publier les événements en attente                          |
 | `OUTBOX_RELAY_INTERVAL_MS`   | 1000        | Intervalle de publication des événements en attente        |
