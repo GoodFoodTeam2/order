@@ -1,7 +1,6 @@
 /**
- * Format commun des messages publiés sur l'Event Bus (RabbitMQ).
- * PROVISOIRE : le catalogue d'événements commun (SCRUM-110) n'est pas encore défini ;
- * ce format sera aligné dessus.
+ * Format commun des messages publiés sur l'Event Bus (RabbitMQ), défini par le catalogue
+ * d'événements du dépôt `gateway` (`docs/EVENTS.md`, SCRUM-110).
  */
 export interface EventEnvelope<T = Record<string, unknown>> {
   /** Identifiant unique de l'événement (UUID v7) : permet aux consommateurs de dédoublonner. */

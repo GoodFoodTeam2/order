@@ -14,7 +14,9 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
       JWT_ISSUER: ${JWT_ISSUER:-GoodFood.Auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-GoodFood.Services}
-      EVENT_BUS_URL: amqp://${RABBITMQ_USER:-goodfood}:${RABBITMQ_PASSWORD:-goodfood}@rabbitmq:5672
+      # RabbitMQ de ce dépôt par défaut ; bus commun du dépôt gateway avec
+      # EVENT_BUS_URL_FROM_DOCKER=amqp://goodfood:goodfood@event-bus:5672/%2f (docs/EVENTS.md du gateway)
+      EVENT_BUS_URL: ${EVENT_BUS_URL_FROM_DOCKER:-amqp://${RABBITMQ_USER:-goodfood}:${RABBITMQ_PASSWORD:-goodfood}@rabbitmq:5672}
       EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-fake}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-dev-webhook-secret}
