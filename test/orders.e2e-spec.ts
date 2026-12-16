@@ -77,6 +77,53 @@ describe('Commandes (e2e)', () => {
   const orderOf = (response: request.Response) =>
     response.body as OrderResponseDto;
 
+  it.each([
+    { latitude: 91, longitude: 1.44 },
+    { latitude: 43.6, longitude: -181 },
+    { latitude: 43.6 },
+    { longitude: 1.44 },
+  ])(
+    'refuse les coordonnées de livraison invalides : %j',
+    async (coordinates) => {
+      await http()
+        .post('/v1/orders')
+        .set('Authorization', auth)
+        .send({
+          ...CHECKOUT,
+          shippingAddress: { ...CHECKOUT.shippingAddress, ...coordinates },
+        })
+        .expect(400);
+    },
+  );
+
+  it('conserve les coordonnées dans la commande et son événement de création', async () => {
+    await fillCart();
+    const coordinates = { latitude: 43.6, longitude: 1.44 };
+    const order = orderOf(
+      await http()
+        .post('/v1/orders')
+        .set('Authorization', auth)
+        .send({
+          ...CHECKOUT,
+          shippingAddress: { ...CHECKOUT.shippingAddress, ...coordinates },
+        })
+        .expect(201),
+    );
+    const fetched = orderOf(
+      await http()
+        .get(`/v1/orders/${order.id}`)
+        .set('Authorization', auth)
+        .expect(200),
+    );
+    expect(fetched.shippingAddress).toMatchObject(coordinates);
+    const event = await connection
+      .collection('order_events')
+      .findOne({ orderId: order.id, type: 'order.created' });
+    expect(event).toMatchObject({
+      payload: { delivery: { address: coordinates } },
+    });
+  });
+
   async function fillCart() {
     await http()
       .post('/v1/cart/items')

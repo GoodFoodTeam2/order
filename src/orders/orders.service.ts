@@ -489,6 +489,8 @@ function toAddress(dto: AddressDto): Address {
     postalCode: dto.postalCode.trim().toUpperCase(),
     city: dto.city.trim(),
     countryIsoCode: dto.countryIsoCode.toUpperCase(),
+    latitude: dto.latitude ?? null,
+    longitude: dto.longitude ?? null,
     instructions: dto.instructions?.trim() || null,
   };
 }

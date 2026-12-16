@@ -41,6 +41,12 @@ export class Address {
   @Prop({ required: true })
   countryIsoCode: string;
 
+  @Prop({ type: Number, min: -90, max: 90, default: null })
+  latitude?: number | null;
+
+  @Prop({ type: Number, min: -180, max: 180, default: null })
+  longitude?: number | null;
+
   /** Indications pour le livreur (digicode, étage...). */
   @Prop({ type: String, default: null })
   instructions: string | null;
