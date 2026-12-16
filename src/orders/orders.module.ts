@@ -6,6 +6,7 @@ import { CatalogueModule } from '../catalogue/catalogue.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PromotionsModule } from '../promotions/promotions.module';
 import { BackOfficeOrdersController } from './back-office-orders.controller';
+import { DeliveryEventsConsumer } from './delivery-events.consumer';
 import { OrderEventsRelay } from './order-events.relay';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
@@ -35,7 +36,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
     BackOfficeOrdersController,
     RestaurantOrdersController,
   ],
-  providers: [OrdersService, OrderEventsRelay],
+  providers: [OrdersService, OrderEventsRelay, DeliveryEventsConsumer],
   exports: [OrdersService],
 })
 export class OrdersModule {}
