@@ -8,21 +8,24 @@ export enum OrderStatus {
   PAID = 'paid',
   /** En préparation par le restaurant. */
   PREPARING = 'preparing',
-  /** Terminée. */
+  /** Préparation terminée, prête à remettre au livreur. */
   COMPLETED = 'completed',
+  /** Remise au client par le livreur. */
+  DELIVERED = 'delivered',
   /** Annulée. */
   CANCELLED = 'cancelled',
 }
 
 /**
  * Transitions autorisées. Une commande n'est transmise au restaurant (préparation)
- * qu'une fois payée ; `completed` et `cancelled` sont des états finaux.
+ * qu'une fois payée. La confirmation de remise vient du service Livraison.
  */
 export const ORDER_TRANSITIONS: Readonly<Record<OrderStatus, OrderStatus[]>> = {
   [OrderStatus.CREATED]: [OrderStatus.PAID, OrderStatus.CANCELLED],
   [OrderStatus.PAID]: [OrderStatus.PREPARING, OrderStatus.CANCELLED],
   [OrderStatus.PREPARING]: [OrderStatus.COMPLETED, OrderStatus.CANCELLED],
-  [OrderStatus.COMPLETED]: [],
+  [OrderStatus.COMPLETED]: [OrderStatus.DELIVERED],
+  [OrderStatus.DELIVERED]: [],
   [OrderStatus.CANCELLED]: [],
 };
 
@@ -34,6 +37,7 @@ export const STATUS_DATE_FIELDS = {
   [OrderStatus.PAID]: 'paidAt',
   [OrderStatus.PREPARING]: 'preparingAt',
   [OrderStatus.COMPLETED]: 'completedAt',
+  [OrderStatus.DELIVERED]: 'deliveredAt',
   [OrderStatus.CANCELLED]: 'cancelledAt',
 } as const satisfies Partial<Record<OrderStatus, string>>;
 

@@ -75,6 +75,7 @@ export class OrderResponseDto {
   paidAt: Date | null;
   preparingAt: Date | null;
   completedAt: Date | null;
+  deliveredAt: Date | null;
   cancelledAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -141,6 +142,7 @@ export class OrderResponseDto {
       paidAt: order.paidAt ?? null,
       preparingAt: order.preparingAt ?? null,
       completedAt: order.completedAt ?? null,
+      deliveredAt: order.deliveredAt ?? null,
       cancelledAt: order.cancelledAt ?? null,
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,

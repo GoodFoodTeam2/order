@@ -159,6 +159,10 @@ export class Order {
   @Prop({ type: Date, default: null })
   completedAt: Date | null;
 
+  /** Date de remise de la commande au client. */
+  @Prop({ type: Date, default: null })
+  deliveredAt?: Date | null;
+
   /** Date d'annulation (par le client, un administrateur ou un remboursement). */
   @Prop({ type: Date, default: null })
   cancelledAt: Date | null;

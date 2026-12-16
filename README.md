@@ -206,7 +206,7 @@ Les deux champs doivent être fournis ensemble. Une adresse sans coordonnées re
 #### Cycle de vie
 
 ```
-created ──► paid ──► preparing ──► completed
+created ──► paid ──► preparing ──► completed ──► delivered
    │          │          │
    └──────────┴──────────┴──► cancelled
 ```
@@ -217,6 +217,7 @@ created ──► paid ──► preparing ──► completed
 | `paid` | Payée, transmise au restaurant | Paiement accepté |
 | `preparing` | En préparation | Franchisé du restaurant / administrateur |
 | `completed` | Terminée | Franchisé du restaurant / administrateur |
+| `delivered` | Remise au client | Événement `delivery.status_changed` publié par Livraison |
 | `cancelled` | Annulée | Client (avant paiement), administrateur |
 
 Toute autre transition est refusée (422) ; en particulier, une commande n'est jamais préparée
