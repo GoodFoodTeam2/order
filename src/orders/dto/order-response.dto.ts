@@ -8,6 +8,8 @@ export class AddressResponseDto {
   postalCode: string;
   city: string;
   countryIsoCode: string;
+  latitude: number | null;
+  longitude: number | null;
   instructions: string | null;
 }
 
@@ -84,6 +86,8 @@ export class OrderResponseDto {
       postalCode: value.postalCode,
       city: value.city,
       countryIsoCode: value.countryIsoCode,
+      latitude: value.latitude ?? null,
+      longitude: value.longitude ?? null,
       instructions: value.instructions ?? null,
     });
 

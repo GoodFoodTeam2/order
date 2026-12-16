@@ -200,6 +200,9 @@ Livraison vérifie le créneau complet (horaires, temps de préparation) à réc
 > `customer` : coordonnées copiées dans la commande, fournies par le client **en attendant**
 > qu'elles soient lues dans le service Auth.
 
+L’adresse accepte une paire facultative `latitude` / `longitude` en degrés décimaux.
+Les deux champs doivent être fournis ensemble. Une adresse sans coordonnées reste valide.
+
 #### Cycle de vie
 
 ```
