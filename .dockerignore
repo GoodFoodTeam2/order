@@ -11,4 +11,3 @@ docs
 *.md
 Dockerfile
 docker-compose*.yml
-.keys

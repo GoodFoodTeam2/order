@@ -7,6 +7,7 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 Microservice **Commande** de GoodFood (NestJS 11, TypeScript, MongoDB).
 Périmètre, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Lancement et variables d'environnement : [README.md](README.md).
+Exposition par Kong (règles de routage, en-têtes, ports) : [docs/API-GATEWAY.md](docs/API-GATEWAY.md).
 
 ## Règles de travail
 
@@ -24,6 +25,8 @@ Lancement et variables d'environnement : [README.md](README.md).
 - Configuration uniquement par variables d'environnement (voir `.env.example`), aucun secret dans le code.
 - Le service ne garde aucun état en mémoire (scalabilité horizontale).
 - Tests unitaires à côté du fichier testé (`*.spec.ts`), tests e2e dans `test/`.
+- Routes : uniquement sous `/v1/...` ; administration (franchisé, admin) sous `/v1/back-office/...` ;
+  webhooks sous `/v1/<sujet>/webhook` (prévenir l'équipe gateway) ; jamais de CORS dans le service.
 
 ## Base de données
 
