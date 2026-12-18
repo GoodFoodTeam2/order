@@ -200,10 +200,13 @@ Livraison vérifie le créneau complet (horaires, temps de préparation) à réc
 > `customer` : coordonnées copiées dans la commande, fournies par le client **en attendant**
 > qu'elles soient lues dans le service Auth.
 
+L’adresse accepte une paire facultative `latitude` / `longitude` en degrés décimaux.
+Les deux champs doivent être fournis ensemble. Une adresse sans coordonnées reste valide.
+
 #### Cycle de vie
 
 ```
-created ──► paid ──► preparing ──► completed
+created ──► paid ──► preparing ──► completed ──► delivered
    │          │          │
    └──────────┴──────────┴──► cancelled
 ```
@@ -214,6 +217,7 @@ created ──► paid ──► preparing ──► completed
 | `paid` | Payée, transmise au restaurant | Paiement accepté |
 | `preparing` | En préparation | Franchisé du restaurant / administrateur |
 | `completed` | Terminée | Franchisé du restaurant / administrateur |
+| `delivered` | Remise au client | Événement `delivery.status_changed` publié par Livraison |
 | `cancelled` | Annulée | Client (avant paiement), administrateur |
 
 Toute autre transition est refusée (422) ; en particulier, une commande n'est jamais préparée
@@ -443,6 +447,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test`       | Tests unitaires                                 |
 | `npm run test:e2e`   | Tests end-to-end (base Docker lancée ; depuis l'hôte : `MONGO_URI=mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true`) |
 | `npm run test:cov`   | Couverture de tests                             |
+| `npm run test:integration` | Tests d'intégration avec couverture (comme la CI ; même prérequis que `test:e2e`) |
 | `npm run seed`       | Promotions de développement                     |
 | `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
 | `npm run auth:dev-token -- <options>` | Générer un jeton de dev au format de l'Auth (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` pour un franchisé) |

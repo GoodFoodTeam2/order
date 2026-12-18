@@ -367,6 +367,36 @@ export class OrdersService {
       : this.connection.transaction((newSession) => run(newSession));
   }
 
+  /** Répercute la remise au client, à la date de la Livraison, une seule fois. */
+  async markDelivered(
+    orderId: string,
+    restaurantId: string,
+    customerId: string,
+    changedAt: Date,
+  ): Promise<void> {
+    await this.connection.transaction(async (session) => {
+      const { modifiedCount } = await this.orders.updateOne(
+        {
+          _id: orderId,
+          restaurantId,
+          customerId,
+          status: OrderStatus.COMPLETED,
+        },
+        { $set: { status: OrderStatus.DELIVERED, deliveredAt: changedAt } },
+        { session },
+      );
+      if (modifiedCount === 0) return;
+      await this.audit(session, {
+        orderId,
+        action: 'delivery.status_changed',
+        actor: { type: ActorType.SYSTEM, id: null },
+        before: { status: OrderStatus.COMPLETED },
+        after: { status: OrderStatus.DELIVERED },
+        meta: NO_META,
+      });
+    });
+  }
+
   /**
    * Page de commandes, des plus récentes aux plus anciennes. L'identifiant (UUID v7)
    * départage les commandes créées à la même milliseconde : l'ordre reste stable d'une page à l'autre.
@@ -489,6 +519,8 @@ function toAddress(dto: AddressDto): Address {
     postalCode: dto.postalCode.trim().toUpperCase(),
     city: dto.city.trim(),
     countryIsoCode: dto.countryIsoCode.toUpperCase(),
+    latitude: dto.latitude ?? null,
+    longitude: dto.longitude ?? null,
     instructions: dto.instructions?.trim() || null,
   };
 }

@@ -5,11 +5,15 @@ import {
   IsISO31661Alpha2,
   IsISO8601,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsPhoneNumber,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -36,6 +40,25 @@ export class AddressDto {
   /** Code pays ISO 3166-1 alpha-2 (FR, BE, LU). */
   @IsISO31661Alpha2()
   countryIsoCode: string;
+
+  /** Coordonnées de destination, à fournir ensemble si l'adresse a été localisée. */
+  @ValidateIf(
+    (address: AddressDto) =>
+      address.latitude !== undefined || address.longitude !== undefined,
+  )
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ValidateIf(
+    (address: AddressDto) =>
+      address.latitude !== undefined || address.longitude !== undefined,
+  )
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
 
   /** Indications pour le livreur (digicode, étage...). */
   @IsOptional()
