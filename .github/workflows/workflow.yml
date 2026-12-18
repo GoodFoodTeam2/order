@@ -78,6 +78,7 @@ jobs:
           args: >-
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+            -Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}
 
   dependency-check:
     runs-on: ubuntu-latest
