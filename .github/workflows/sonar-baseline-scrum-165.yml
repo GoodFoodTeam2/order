@@ -1,0 +1,54 @@
+name: Validation Sonar SCRUM-165
+
+on:
+  push:
+    branches: [feat/SCRUM-165-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    name: Analyse de main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Récupérer le code de la branche analysée
+        uses: actions/checkout@v4
+        with:
+          ref: 6e914d394548fe1834cdbaf818efb2da66cba9d9
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Générer le rapport de couverture LCOV
+        run: |
+          npm run test:cov -- --runInBand
+          test -s coverage/lcov.info
+      - name: Obtenir un jeton temporaire SonarQube
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad
+        id: sonar_auth
+        with:
+          export-env: false
+      - name: Publier l’analyse et attendre le Quality Gate
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_TOKEN: ${{ steps.sonar_auth.outputs.sonar-token }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key }}
+            -Dsonar.branch.name=main
+            -Dsonar.scm.revision=6e914d394548fe1834cdbaf818efb2da66cba9d9
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.sources=src,.github/workflows
+            -Dsonar.tests=src,test
+            -Dsonar.test.inclusions=**/*.spec.ts,**/*.test.ts,**/*.test.tsx,**/test/**,**/tests/**
+            -Dsonar.exclusions=**/*.spec.ts,**/*.test.ts,**/*.test.tsx,**/test/**,**/tests/**,**/*.d.ts,**/migrations/**
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
