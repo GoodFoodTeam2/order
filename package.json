@@ -23,7 +23,8 @@
     "seed": "ts-node src/database/seeds/seed.ts",
     "payment:simulate": "ts-node scripts/payment-simulate.ts",
     "auth:dev-token": "ts-node scripts/auth-dev-token.ts",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand --coverage"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.9",
@@ -57,7 +58,37 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "coverageThreshold": {
+      "./auth/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./carts/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./catalogue/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./messaging/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./orders/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./payments/": {
+        "lines": 80,
+        "branches": 80
+      },
+      "./promotions/": {
+        "lines": 80,
+        "branches": 80
+      }
+    }
   },
   "lint-staged": {
     "*.ts": "eslint --fix"
