@@ -60,31 +60,31 @@
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
     "coverageThreshold": {
-      "./auth/": {
+      "./src/auth/": {
         "lines": 80,
         "branches": 80
       },
-      "./carts/": {
+      "./src/carts/": {
         "lines": 80,
         "branches": 80
       },
-      "./catalogue/": {
+      "./src/catalogue/": {
         "lines": 80,
         "branches": 80
       },
-      "./messaging/": {
+      "./src/messaging/": {
         "lines": 80,
         "branches": 80
       },
-      "./orders/": {
+      "./src/orders/": {
         "lines": 80,
         "branches": 80
       },
-      "./payments/": {
+      "./src/payments/": {
         "lines": 80,
         "branches": 80
       },
-      "./promotions/": {
+      "./src/promotions/": {
         "lines": 80,
         "branches": 80
       }
