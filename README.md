@@ -447,6 +447,7 @@ Définies dans `.env` (copie de [.env.example](.env.example), jamais commité).
 | `npm run test`       | Tests unitaires                                 |
 | `npm run test:e2e`   | Tests end-to-end (base Docker lancée ; depuis l'hôte : `MONGO_URI=mongodb://localhost:27018/order?replicaSet=rs0&directConnection=true`) |
 | `npm run test:cov`   | Couverture de tests                             |
+| `npm run test:integration` | Tests d'intégration avec couverture (comme la CI ; même prérequis que `test:e2e`) |
 | `npm run seed`       | Promotions de développement                     |
 | `npm run payment:simulate -- <options>` | Simuler le webhook du prestataire (`--payment fake_pi_…`, `--result accepted\|refused\|refunded`) |
 | `npm run auth:dev-token -- <options>` | Générer un jeton de dev au format de l'Auth (`--user <uuid>`, `--role <rôle>`, `--restaurant <uuid>` pour un franchisé) |
